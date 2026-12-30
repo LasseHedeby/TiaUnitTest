@@ -103,7 +103,7 @@ public sealed class PlcSimAdvDriver : IPlcDriver
             var useSoftbus = string.Equals(communicationMode, "softbus", StringComparison.OrdinalIgnoreCase);
             // In PLCSIM Advanced V8.0, CommunicationInterface on IInstance is read-only;
             // the writable setting is SimulationRuntimeManager.NetworkMode (must be set BEFORE RegisterInstance/PowerOn).
-            TrySetManagerNetworkMode(useSoftbus ? "Softbus" : "TCPIP_SingleAdapter", useSoftbus ? "Softbus" : "TCPIP");
+            TrySetManagerNetworkMode(useSoftbus ? "Softbus" : "TCPIPSingleAdapter", useSoftbus ? "Softbus" : "TCPIP");
 
             var cpuEnumValue = ResolveCpuTypeEnum(cpuFamily);
             var instance = RegisterNewInstance(cpuEnumValue, instanceName);
