@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Linq.Expressions;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text.Json;
 
@@ -60,7 +61,7 @@ internal static class Program
                 project = openMethod.Invoke(projects, [new FileInfo(job.ProjectFile)])
                     ?? throw new InvalidOperationException("TIA Portal Projects.Open returned null.");
 
-                var (plcDeviceItem, plcSoftware) = FindTargetPlc(api, project, job.PlcName);
+                var (plcDevice, plcDeviceItem, plcSoftware) = FindTargetPlc(api, project, job.PlcName);
                 var plcDisplayName = GetProp(plcSoftware, "Name")?.ToString() ?? "PLC_1";
 
                 // 1. Import & generate blocks from external sources (.udt -> .db -> .scl)
@@ -70,9 +71,9 @@ internal static class Program
                     ImportExternalSources(plcSoftware, job.SourceFiles);
                 }
 
-                // 2. Compile PLC software
-                Emit("COMPILING", $"Compiling PLC software ({plcDisplayName})...");
-                var compileDiags = CompilePlcSoftware(api, plcSoftware);
+                // 2. Compile PLC hardware & software
+                Emit("COMPILING", $"Compiling PLC hardware & software ({plcDisplayName})...");
+                var compileDiags = CompilePlc(api, plcDevice, plcDeviceItem, plcSoftware);
                 var compileErrors = compileDiags.Count(d => d.severity == "ERROR");
                 Emit("COMPILING", $"Compile finished ({compileErrors} error(s), {compileDiags.Count(d => d.severity == "WARNING")} warning(s)).", compileDiags);
                 if (compileErrors > 0)
@@ -106,12 +107,13 @@ internal static class Program
         catch (Exception ex)
         {
             var root = Unwrap(ex);
-            Emit("FAILED", root.Message, [new DiagEntry { severity = "ERROR", block = "", message = root.ToString() }]);
+            var fullChain = FormatExceptionChain(root);
+            Emit("FAILED", root.Message, [new DiagEntry { severity = "ERROR", block = "", message = fullChain }]);
             return 1;
         }
     }
 
-    private static (object PlcDeviceItem, object PlcSoftware) FindTargetPlc(
+    private static (object PlcDevice, object PlcDeviceItem, object PlcSoftware) FindTargetPlc(
         OpennessAssemblyLoader api,
         object project,
         string requestedPlcName)
@@ -120,7 +122,7 @@ internal static class Program
         var plcSoftwareType = api.RequireType("Siemens.Engineering.SW.PlcSoftware");
 
         var devices = (IEnumerable)(GetProp(project, "Devices") ?? Array.Empty<object>());
-        var candidates = new List<(object Item, object Software, string Name)>();
+        var candidates = new List<(object Device, object Item, object Software, string Name)>();
 
         foreach (var device in devices)
         {
@@ -135,7 +137,7 @@ internal static class Program
                     var name = GetProp(software, "Name")?.ToString()
                         ?? GetProp(item, "Name")?.ToString()
                         ?? "PLC";
-                    candidates.Add((item, software, name));
+                    candidates.Add((device, item, software, name));
                 }
             }
         }
@@ -151,13 +153,13 @@ internal static class Program
                 string.Equals(c.Name, requestedPlcName.Trim(), StringComparison.OrdinalIgnoreCase));
             if (exact.Software is not null)
             {
-                return (exact.Item, exact.Software);
+                return (exact.Device, exact.Item, exact.Software);
             }
             throw new InvalidOperationException(
                 $"PLC '{requestedPlcName}' not found in project. Found: {string.Join(", ", candidates.Select(c => c.Name))}");
         }
 
-        return (candidates[0].Item, candidates[0].Software);
+        return (candidates[0].Device, candidates[0].Item, candidates[0].Software);
     }
 
     private static void ImportExternalSources(object plcSoftware, List<string> sourceFiles)
@@ -197,24 +199,47 @@ internal static class Program
         }
     }
 
-    private static List<DiagEntry> CompilePlcSoftware(OpennessAssemblyLoader api, object plcSoftware)
+    private static List<DiagEntry> CompilePlc(
+        OpennessAssemblyLoader api,
+        object plcDevice,
+        object plcDeviceItem,
+        object plcSoftware)
     {
         var compilableType = api.RequireType("Siemens.Engineering.Compiler.ICompilable");
-        var compilable = InvokeGetService(plcSoftware, compilableType)
-            ?? throw new InvalidOperationException("PlcSoftware does not expose ICompilable service.");
+        var diags = new List<DiagEntry>();
 
-        var compileMethod = compilable.GetType().GetMethod("Compile", Type.EmptyTypes)
+        // Compile hardware first (Device or PLC DeviceItem) so HW configuration & security certificates are up to date.
+        var hwCompilable = InvokeGetService(plcDevice, compilableType)
+            ?? InvokeGetService(plcDeviceItem, compilableType);
+        if (hwCompilable is not null)
+        {
+            var hwCompile = hwCompilable.GetType().GetMethod("Compile", Type.EmptyTypes);
+            var hwResult = hwCompile?.Invoke(hwCompilable, null);
+            if (hwResult is not null)
+            {
+                CollectMessagesRecursive(GetProp(hwResult, "Messages") as IEnumerable, diags);
+                var hwState = GetProp(hwResult, "State")?.ToString() ?? string.Empty;
+                if (hwState.Equals("Error", StringComparison.OrdinalIgnoreCase) && diags.All(d => d.severity != "ERROR"))
+                {
+                    diags.Add(new DiagEntry { severity = "ERROR", block = "Hardware", message = "Hardware compilation returned State=Error." });
+                }
+            }
+        }
+
+        // Compile PLC software
+        var swCompilable = InvokeGetService(plcSoftware, compilableType)
+            ?? throw new InvalidOperationException("PlcSoftware does not expose ICompilable service.");
+        var swCompile = swCompilable.GetType().GetMethod("Compile", Type.EmptyTypes)
             ?? throw new MissingMethodException("ICompilable.Compile() not found.");
-        var result = compileMethod.Invoke(compilable, null)
+        var swResult = swCompile.Invoke(swCompilable, null)
             ?? throw new InvalidOperationException("ICompilable.Compile() returned null.");
 
-        var diags = new List<DiagEntry>();
-        CollectMessagesRecursive(GetProp(result, "Messages") as IEnumerable, diags);
+        CollectMessagesRecursive(GetProp(swResult, "Messages") as IEnumerable, diags);
 
-        var state = GetProp(result, "State")?.ToString() ?? string.Empty;
-        if (state.Equals("Error", StringComparison.OrdinalIgnoreCase) && diags.All(d => d.severity != "ERROR"))
+        var swState = GetProp(swResult, "State")?.ToString() ?? string.Empty;
+        if (swState.Equals("Error", StringComparison.OrdinalIgnoreCase) && diags.All(d => d.severity != "ERROR"))
         {
-            diags.Add(new DiagEntry { severity = "ERROR", block = "", message = "Compilation returned State=Error." });
+            diags.Add(new DiagEntry { severity = "ERROR", block = "", message = "Software compilation returned State=Error." });
         }
         return diags;
     }
@@ -225,122 +250,211 @@ internal static class Program
         string communicationMode,
         string targetIp)
     {
+        var preferSoftbus = string.Equals(communicationMode, "softbus", StringComparison.OrdinalIgnoreCase);
+
+        // Quick TCP/102 probe in TCP/IP mode to distinguish PLCSIM network reachability from Openness API issues.
+        if (!preferSoftbus && !string.IsNullOrWhiteSpace(targetIp))
+        {
+            Emit("DOWNLOADING", ProbeTcpPort(targetIp, 102));
+        }
+
         var dlProviderType = api.RequireType("Siemens.Engineering.Download.DownloadProvider");
         var dlProvider = InvokeGetService(plcDeviceItem, dlProviderType)
             ?? throw new InvalidOperationException("PLC DeviceItem does not expose DownloadProvider service.");
 
         var config = GetProp(dlProvider, "Configuration")
             ?? throw new InvalidOperationException("DownloadProvider.Configuration is null.");
-        var modes = GetProp(config, "Modes")
-            ?? throw new InvalidOperationException("ConnectionConfiguration.Modes is null.");
-        var mode = modes.GetType().GetMethod("Find", [typeof(string)])?.Invoke(modes, ["PN/IE"])
-            ?? throw new InvalidOperationException("PN/IE connection mode not found in DownloadProvider.");
 
-        var pcInterfaces = ((IEnumerable)(GetProp(mode, "PcInterfaces") ?? Array.Empty<object>())).Cast<object>().ToList();
-        if (pcInterfaces.Count == 0)
+        // Log V21 DownloadProvider & ConnectionConfiguration capabilities for diagnostics.
+        var dlSigs = dlProvider.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Where(m => m.Name == "Download")
+            .Select(m => $"Download({string.Join(", ", m.GetParameters().Select(p => $"{p.ParameterType.Name} {p.Name}"))})");
+        var cfgEvents = config.GetType().GetEvents(BindingFlags.Public | BindingFlags.Instance)
+            .Select(e => $"{e.Name}:{e.EventHandlerType?.Name}");
+        var cfgProps = config.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Select(p => $"{p.PropertyType.Name} {p.Name}");
+        Emit("DOWNLOADING", $"Openness DownloadProvider overloads=[{string.Join("; ", dlSigs)}], ConfigProps=[{string.Join(", ", cfgProps)}], ConfigEvents=[{string.Join(", ", cfgEvents)}]");
+
+        // Subscribe to ConnectionConfiguration.OnlineLegitimation (Secure PG/PC TLS certificate trust & legitimation)
+        // or any similar security callback event if exposed by this TIA Portal version.
+        var subscribedEvents = new List<(EventInfo Ev, Delegate Handler)>();
+        foreach (var ev in config.GetType().GetEvents(BindingFlags.Public | BindingFlags.Instance))
         {
-            throw new InvalidOperationException("No PN/IE PC interfaces available in TIA Portal Openness.");
+            if (ev.EventHandlerType is null) continue;
+            var handler = TryBuildSingleArgCallback(ev.EventHandlerType, ev.Name);
+            if (handler is not null)
+            {
+                ev.AddEventHandler(config, handler);
+                subscribedEvents.Add((ev, handler));
+                Emit("DOWNLOADING", $"Subscribed to ConnectionConfiguration.{ev.Name}");
+            }
         }
 
-        string GetIfName(object iface) => GetProp(iface, "Name")?.ToString() ?? string.Empty;
-        Emit("DOWNLOADING", $"Available PN/IE interfaces: [{string.Join(", ", pcInterfaces.Select(GetIfName))}]");
-
-        var preferSoftbus = string.Equals(communicationMode, "softbus", StringComparison.OrdinalIgnoreCase);
-        object pcInterface;
-        if (preferSoftbus)
+        try
         {
-            pcInterface =
-                pcInterfaces.FirstOrDefault(i =>
-                    GetIfName(i).Equals("PLCSIM", StringComparison.OrdinalIgnoreCase) ||
-                    GetIfName(i).Equals("S7-PLCSIM", StringComparison.OrdinalIgnoreCase))
-                ?? pcInterfaces.FirstOrDefault(i =>
-                    GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                    GetIfName(i).IndexOf("Virtual Ethernet", StringComparison.OrdinalIgnoreCase) < 0)
-                ?? pcInterfaces[0];
+            var modes = GetProp(config, "Modes")
+                ?? throw new InvalidOperationException("ConnectionConfiguration.Modes is null.");
+            var mode = modes.GetType().GetMethod("Find", [typeof(string)])?.Invoke(modes, ["PN/IE"])
+                ?? throw new InvalidOperationException("PN/IE connection mode not found in DownloadProvider.");
+
+            var pcInterfaces = ((IEnumerable)(GetProp(mode, "PcInterfaces") ?? Array.Empty<object>())).Cast<object>().ToList();
+            if (pcInterfaces.Count == 0)
+            {
+                throw new InvalidOperationException("No PN/IE PC interfaces available in TIA Portal Openness.");
+            }
+
+            string GetIfName(object iface) => GetProp(iface, "Name")?.ToString() ?? string.Empty;
+            string DescribeIf(object iface) => $"{GetIfName(iface)} (#{GetProp(iface, "Number") ?? "?"})";
+            Emit("DOWNLOADING", $"Available PN/IE interfaces: [{string.Join(", ", pcInterfaces.Select(DescribeIf))}]");
+
+            object pcInterface;
+            if (preferSoftbus)
+            {
+                pcInterface =
+                    pcInterfaces.FirstOrDefault(i =>
+                        GetIfName(i).Equals("PLCSIM", StringComparison.OrdinalIgnoreCase) ||
+                        GetIfName(i).Equals("S7-PLCSIM", StringComparison.OrdinalIgnoreCase))
+                    ?? pcInterfaces.FirstOrDefault(i =>
+                        GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        GetIfName(i).IndexOf("Virtual Ethernet", StringComparison.OrdinalIgnoreCase) < 0)
+                    ?? pcInterfaces[0];
+            }
+            else
+            {
+                // Default: TCP/IP Single Adapter ("Siemens PLCSIM Virtual Ethernet Adapter") for full
+                // socket / MQTT / OPC UA / WinCC Unified HMI simulation compatibility.
+                pcInterface =
+                    pcInterfaces.FirstOrDefault(i =>
+                        GetIfName(i).IndexOf("PLCSIM Virtual Ethernet", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ?? pcInterfaces.FirstOrDefault(i =>
+                        GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ?? pcInterfaces[0];
+            }
+
+            var pcName = DescribeIf(pcInterface);
+            Emit("DOWNLOADING", $"Using PG/PC interface: {pcName}");
+
+            var targetInterfaces = ((IEnumerable)(GetProp(pcInterface, "TargetInterfaces") ?? Array.Empty<object>())).Cast<object>().ToList();
+            if (targetInterfaces.Count == 0)
+            {
+                throw new InvalidOperationException($"No target interfaces found on PC interface '{pcName}'.");
+            }
+            Emit("DOWNLOADING", $"TargetInterfaces on '{pcName}': [{string.Join(", ", targetInterfaces.Select(t => $"{GetProp(t, "Name")} ({t.GetType().Name})"))}]");
+            var targetConfig = targetInterfaces[0];
+
+            // Explicitly apply connection configuration and log the outcome.
+            var applyMethod = config.GetType().GetMethods()
+                .FirstOrDefault(m => m.Name == "ApplyConfiguration" && m.GetParameters().Length == 1);
+            if (applyMethod is not null)
+            {
+                try
+                {
+                    var applied = applyMethod.Invoke(config, [targetConfig]);
+                    Emit("DOWNLOADING", $"ConnectionConfiguration.ApplyConfiguration({GetProp(targetConfig, "Name")}) -> {applied}");
+                }
+                catch (Exception ex)
+                {
+                    Emit("DOWNLOADING", $"ConnectionConfiguration.ApplyConfiguration warning: {Unwrap(ex).Message}");
+                }
+            }
+
+            var dlOptionsType = api.RequireType("Siemens.Engineering.Download.DownloadOptions");
+            var hwVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Hardware"));
+            var swVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Software"));
+            var loadOptions = Enum.ToObject(dlOptionsType, hwVal | swVal);
+
+            var dlDelegateType = api.RequireType("Siemens.Engineering.Download.DownloadConfigurationDelegate");
+            var preDelegate = BuildDownloadDelegate(dlDelegateType, "Pre-Download");
+            var postDelegate = BuildDownloadDelegate(dlDelegateType, "Post-Download");
+
+            var downloadMethods = dlProvider.GetType().GetMethods().Where(m => m.Name == "Download").ToList();
+            var download4 = downloadMethods.FirstOrDefault(m => m.GetParameters().Length == 4)
+                ?? throw new MissingMethodException("DownloadProvider.Download(IConfiguration, pre, post, DownloadOptions) not found.");
+
+            Emit("DOWNLOADING", $"Starting download via '{pcName}' (target={GetProp(targetConfig, "Name") ?? "X1"}, ip={targetIp})...");
+            var result = download4.Invoke(dlProvider, [targetConfig, preDelegate, postDelegate, loadOptions])
+                ?? throw new InvalidOperationException("DownloadProvider.Download returned null.");
+
+            var diags = new List<DiagEntry>();
+            CollectMessagesRecursive(GetProp(result, "Messages") as IEnumerable, diags);
+
+            var state = GetProp(result, "State")?.ToString() ?? string.Empty;
+            if (state.Equals("Error", StringComparison.OrdinalIgnoreCase) && diags.All(d => d.severity != "ERROR"))
+            {
+                diags.Add(new DiagEntry { severity = "ERROR", block = "", message = "Download returned State=Error." });
+            }
+            return diags;
         }
-        else
+        finally
         {
-            // Default: TCP/IP Single Adapter ("Siemens PLCSIM Virtual Ethernet Adapter") for full
-            // socket / MQTT / OPC UA / WinCC Unified HMI simulation compatibility.
-            pcInterface =
-                pcInterfaces.FirstOrDefault(i =>
-                    GetIfName(i).IndexOf("PLCSIM Virtual Ethernet", StringComparison.OrdinalIgnoreCase) >= 0)
-                ?? pcInterfaces.FirstOrDefault(i =>
-                    GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0)
-                ?? pcInterfaces[0];
+            foreach (var (ev, handler) in subscribedEvents)
+            {
+                try { ev.RemoveEventHandler(config, handler); } catch { /* ignore */ }
+            }
         }
-
-        var pcName = GetIfName(pcInterface);
-        Emit("DOWNLOADING", $"Using PG/PC interface: {pcName}");
-
-        var targetInterfaces = ((IEnumerable)(GetProp(pcInterface, "TargetInterfaces") ?? Array.Empty<object>())).Cast<object>().ToList();
-        if (targetInterfaces.Count == 0)
-        {
-            throw new InvalidOperationException($"No target interfaces found on PC interface '{pcName}'.");
-        }
-        var targetConfig = targetInterfaces[0];
-
-        // Explicitly apply connection configuration if supported by this TIA version
-        var applyMethod = config.GetType().GetMethods()
-            .FirstOrDefault(m => m.Name == "ApplyConfiguration" && m.GetParameters().Length == 1);
-        if (applyMethod is not null)
-        {
-            try { applyMethod.Invoke(config, [targetConfig]); } catch { /* optional in some versions */ }
-        }
-
-        // Pass ConfigurationTargetInterface (targetConfig) directly to 4-arg Download(IConfiguration, ...).
-        // Do NOT pass ConfigurationAddress as the 1st argument to the 4-arg overload (causes NonRecoverableException).
-        var dlOptionsType = api.RequireType("Siemens.Engineering.Download.DownloadOptions");
-        var hwVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Hardware"));
-        var swVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Software"));
-        var loadOptions = Enum.ToObject(dlOptionsType, hwVal | swVal);
-
-        var dlDelegateType = api.RequireType("Siemens.Engineering.Download.DownloadConfigurationDelegate");
-        var preDelegate = BuildDownloadDelegate(dlDelegateType, isPre: true);
-        var postDelegate = BuildDownloadDelegate(dlDelegateType, isPre: false);
-
-        // Prefer 5-arg Download(targetConfig, onlineAddress, pre, post, options) ONLY if available & TargetIp set,
-        // otherwise use standard 4-arg Download(targetConfig, pre, post, options).
-        var downloadMethods = dlProvider.GetType().GetMethods().Where(m => m.Name == "Download").ToList();
-        var download4 = downloadMethods.FirstOrDefault(m => m.GetParameters().Length == 4)
-            ?? throw new MissingMethodException("DownloadProvider.Download(IConfiguration, pre, post, DownloadOptions) not found.");
-
-        Emit("DOWNLOADING", $"Starting download via '{pcName}' (target={GetProp(targetConfig, "Name") ?? "X1"}, ip={targetIp})...");
-        var result = download4.Invoke(dlProvider, [targetConfig, preDelegate, postDelegate, loadOptions])
-            ?? throw new InvalidOperationException("DownloadProvider.Download returned null.");
-
-        var diags = new List<DiagEntry>();
-        CollectMessagesRecursive(GetProp(result, "Messages") as IEnumerable, diags);
-
-        var state = GetProp(result, "State")?.ToString() ?? string.Empty;
-        if (state.Equals("Error", StringComparison.OrdinalIgnoreCase) && diags.All(d => d.severity != "ERROR"))
-        {
-            diags.Add(new DiagEntry { severity = "ERROR", block = "", message = "Download returned State=Error." });
-        }
-        return diags;
     }
 
-    private static Delegate BuildDownloadDelegate(Type delegateType, bool isPre)
+    private static string ProbeTcpPort(string ip, int port)
+    {
+        try
+        {
+            using var tcp = new TcpClient();
+            var task = tcp.ConnectAsync(ip, port);
+            if (!task.Wait(TimeSpan.FromSeconds(2)))
+            {
+                return $"TCP probe {ip}:{port} -> TIMEOUT (2s)";
+            }
+            return tcp.Connected
+                ? $"TCP probe {ip}:{port} -> REACHABLE"
+                : $"TCP probe {ip}:{port} -> NOT CONNECTED";
+        }
+        catch (Exception ex)
+        {
+            var inner = ex is AggregateException ae && ae.InnerException is not null ? ae.InnerException : ex;
+            return $"TCP probe {ip}:{port} -> FAILED ({inner.GetType().Name}: {inner.Message})";
+        }
+    }
+
+    private static Delegate BuildDownloadDelegate(Type delegateType, string stageLabel)
     {
         var invoke = delegateType.GetMethod("Invoke")!;
         var param = Expression.Parameter(invoke.GetParameters()[0].ParameterType, "cfg");
         var handlerMethod = typeof(Program).GetMethod(
             nameof(HandleDownloadConfiguration),
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        var call = Expression.Call(handlerMethod, Expression.Convert(param, typeof(object)), Expression.Constant(isPre));
+        var call = Expression.Call(handlerMethod, Expression.Convert(param, typeof(object)), Expression.Constant(stageLabel));
         return Expression.Lambda(delegateType, call, param).Compile();
     }
 
-    private static void HandleDownloadConfiguration(object cfg, bool isPre)
+    private static Delegate? TryBuildSingleArgCallback(Type delegateType, string eventName)
+    {
+        var invoke = delegateType.GetMethod("Invoke");
+        if (invoke is null || invoke.ReturnType != typeof(void)) return null;
+        var parms = invoke.GetParameters();
+        if (parms.Length == 1)
+        {
+            return BuildDownloadDelegate(delegateType, eventName);
+        }
+        if (parms.Length == 2)
+        {
+            var p0 = Expression.Parameter(parms[0].ParameterType, "sender");
+            var p1 = Expression.Parameter(parms[1].ParameterType, "arg");
+            var handlerMethod = typeof(Program).GetMethod(
+                nameof(HandleDownloadConfiguration),
+                BindingFlags.NonPublic | BindingFlags.Static)!;
+            var call = Expression.Call(handlerMethod, Expression.Convert(p1, typeof(object)), Expression.Constant(eventName));
+            return Expression.Lambda(delegateType, call, p0, p1).Compile();
+        }
+        return null;
+    }
+
+    private static void HandleDownloadConfiguration(object cfg, string stageLabel)
     {
         if (cfg is null) return;
         var type = cfg.GetType();
         var typeName = type.Name;
         var msg = GetProp(cfg, "Message")?.ToString();
-        if (!string.IsNullOrWhiteSpace(msg))
-        {
-            Emit("DOWNLOADING", $"[{(isPre ? "Pre" : "Post")}-Download {typeName}] {msg}");
-        }
+        Emit("DOWNLOADING", $"[{stageLabel} {typeName}] {msg ?? "(no message)"}");
 
         // Handle checkbox confirmations (e.g. CheckBeforeDownloadConfiguration)
         var checkedProp = type.GetProperty("Checked") ?? type.GetProperty("IsChecked");
@@ -354,22 +468,36 @@ internal static class Program
         if (curSelProp is not null && curSelProp.CanWrite && curSelProp.PropertyType.IsEnum)
         {
             var choices = Enum.GetNames(curSelProp.PropertyType);
-            Emit("DOWNLOADING", $"[{(isPre ? "Pre" : "Post")}-Download {typeName}] choices=[{string.Join(", ", choices)}]");
+            Emit("DOWNLOADING", $"[{stageLabel} {typeName}] choices=[{string.Join(", ", choices)}]");
             var preferred = typeName.IndexOf("StartModules", StringComparison.OrdinalIgnoreCase) >= 0
                 ? new[] { "StartModule", "StartAll", "NoAction" }
                 : typeName.IndexOf("StopModules", StringComparison.OrdinalIgnoreCase) >= 0
                     ? new[] { "StopAll", "StopModule" }
-                    : new[] { "ConsiderAsTrusted", "Trust", "Connect", "Overwrite", "AcceptAll", "ConsistentDownload", "ResetToFactory", "Reinitialize", "StartModule", "StopAll", "Yes", "Continue" };
+                    : new[] { "Trusted", "ConsiderAsTrusted", "Trust", "Connect", "Overwrite", "AcceptAll", "ConsistentDownload", "ResetToFactory", "Reinitialize", "StartModule", "StopAll", "Yes", "Continue" };
 
+            string? chosen = null;
             foreach (var p in preferred)
             {
-                var match = choices.FirstOrDefault(c => c.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0);
-                if (match is not null)
+                // Exact match first so "Trust" never accidentally matches "Untrusted".
+                chosen = choices.FirstOrDefault(c => string.Equals(c, p, StringComparison.OrdinalIgnoreCase));
+                if (chosen is not null) break;
+            }
+            if (chosen is null)
+            {
+                foreach (var p in preferred)
                 {
-                    curSelProp.SetValue(cfg, Enum.Parse(curSelProp.PropertyType, match));
-                    Emit("DOWNLOADING", $"[{(isPre ? "Pre" : "Post")}-Download {typeName}] selected={match}");
-                    break;
+                    chosen = choices.FirstOrDefault(c =>
+                        c.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        c.IndexOf("Untrust", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        c.IndexOf("Reject", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        c.IndexOf("NoAction", StringComparison.OrdinalIgnoreCase) < 0);
+                    if (chosen is not null) break;
                 }
+            }
+            if (chosen is not null)
+            {
+                curSelProp.SetValue(cfg, Enum.Parse(curSelProp.PropertyType, chosen));
+                Emit("DOWNLOADING", $"[{stageLabel} {typeName}] selected={chosen}");
             }
         }
     }
@@ -432,6 +560,30 @@ internal static class Program
             ex = tie.InnerException;
         }
         return ex;
+    }
+
+    private static string FormatExceptionChain(Exception ex)
+    {
+        var sb = new System.Text.StringBuilder();
+        var cur = ex;
+        var depth = 0;
+        while (cur is not null && depth < 6)
+        {
+            if (depth > 0) sb.AppendLine("--- Inner Exception ---");
+            sb.AppendLine($"{cur.GetType().FullName}: {cur.Message}");
+            var detail = cur.GetType().GetProperty("DetailMessage")?.GetValue(cur)?.ToString();
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                sb.AppendLine($"DetailMessage: {detail}");
+            }
+            if (!string.IsNullOrWhiteSpace(cur.StackTrace))
+            {
+                sb.AppendLine(cur.StackTrace);
+            }
+            cur = cur.InnerException;
+            depth++;
+        }
+        return sb.ToString();
     }
 
     private static void Emit(string phase, string message, List<DiagEntry>? diagnostics = null)
