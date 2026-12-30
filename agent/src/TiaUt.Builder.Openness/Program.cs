@@ -11,6 +11,8 @@ internal sealed class BuildJobManifest
     public string PlcName { get; set; } = string.Empty;
     public List<string> SourceFiles { get; set; } = new();
     public string PlcsimInstanceName { get; set; } = string.Empty;
+    public string CommunicationMode { get; set; } = "tcpip";
+    public string TargetIp { get; set; } = string.Empty;
     public string? OpennessApiDir { get; set; }
 }
 
@@ -79,8 +81,8 @@ internal static class Program
                 }
 
                 // 3. Download HW + SW to running PLCSIM Advanced V8.0 instance
-                Emit("DOWNLOADING", $"Downloading hardware & software from {plcDisplayName} to PLCSIM Advanced ({job.PlcsimInstanceName})...");
-                var dlDiags = DownloadToPlcsim(api, plcDeviceItem);
+                Emit("DOWNLOADING", $"Downloading hardware & software from {plcDisplayName} to PLCSIM Advanced ({job.PlcsimInstanceName}, mode={job.CommunicationMode})...");
+                var dlDiags = DownloadToPlcsim(api, plcDeviceItem, job.CommunicationMode, job.TargetIp);
                 var dlErrors = dlDiags.Count(d => d.severity == "ERROR");
                 Emit("DOWNLOADING", $"Download finished ({dlErrors} error(s)).", dlDiags);
                 if (dlErrors > 0)
@@ -216,7 +218,11 @@ internal static class Program
         return diags;
     }
 
-    private static List<DiagEntry> DownloadToPlcsim(OpennessAssemblyLoader api, object plcDeviceItem)
+    private static List<DiagEntry> DownloadToPlcsim(
+        OpennessAssemblyLoader api,
+        object plcDeviceItem,
+        string communicationMode,
+        string targetIp)
     {
         var dlProviderType = api.RequireType("Siemens.Engineering.Download.DownloadProvider");
         var dlProvider = InvokeGetService(plcDeviceItem, dlProviderType)
@@ -238,20 +244,30 @@ internal static class Program
         string GetIfName(object iface) => GetProp(iface, "Name")?.ToString() ?? string.Empty;
         Emit("DOWNLOADING", $"Available PN/IE interfaces: [{string.Join(", ", pcInterfaces.Select(GetIfName))}]");
 
-        // Prefer Softbus ("PLCSIM" / "S7-PLCSIM") over "Siemens PLCSIM Virtual Ethernet Adapter" (TCP/IP),
-        // because AcquireDownloadTargetAsync boots the temporary PLCSIM Advanced target on Softbus (zero IP setup).
-        var pcInterface =
-            pcInterfaces.FirstOrDefault(i =>
-                GetIfName(i).Equals("PLCSIM", StringComparison.OrdinalIgnoreCase) ||
-                GetIfName(i).Equals("S7-PLCSIM", StringComparison.OrdinalIgnoreCase))
-            ?? pcInterfaces.FirstOrDefault(i =>
-                GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                GetIfName(i).IndexOf("Virtual Ethernet", StringComparison.OrdinalIgnoreCase) < 0)
-            ?? pcInterfaces.FirstOrDefault(i =>
-                GetIfName(i).IndexOf("Softbus", StringComparison.OrdinalIgnoreCase) >= 0)
-            ?? pcInterfaces.FirstOrDefault(i =>
-                GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0)
-            ?? pcInterfaces[0];
+        var preferSoftbus = string.Equals(communicationMode, "softbus", StringComparison.OrdinalIgnoreCase);
+        object pcInterface;
+        if (preferSoftbus)
+        {
+            pcInterface =
+                pcInterfaces.FirstOrDefault(i =>
+                    GetIfName(i).Equals("PLCSIM", StringComparison.OrdinalIgnoreCase) ||
+                    GetIfName(i).Equals("S7-PLCSIM", StringComparison.OrdinalIgnoreCase))
+                ?? pcInterfaces.FirstOrDefault(i =>
+                    GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    GetIfName(i).IndexOf("Virtual Ethernet", StringComparison.OrdinalIgnoreCase) < 0)
+                ?? pcInterfaces[0];
+        }
+        else
+        {
+            // Default: TCP/IP Single Adapter ("Siemens PLCSIM Virtual Ethernet Adapter") for full
+            // socket / MQTT / OPC UA / WinCC Unified HMI simulation compatibility.
+            pcInterface =
+                pcInterfaces.FirstOrDefault(i =>
+                    GetIfName(i).IndexOf("PLCSIM Virtual Ethernet", StringComparison.OrdinalIgnoreCase) >= 0)
+                ?? pcInterfaces.FirstOrDefault(i =>
+                    GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0)
+                ?? pcInterfaces[0];
+        }
 
         var pcName = GetIfName(pcInterface);
         Emit("DOWNLOADING", $"Using PG/PC interface: {pcName}");
@@ -271,6 +287,30 @@ internal static class Program
             try { applyMethod.Invoke(config, [targetConfig]); } catch { /* optional in some versions */ }
         }
 
+        // If a specific TargetIp is configured for TCP/IP mode, check if targetInterface.Addresses.Create(ip) exists
+        object downloadTarget = targetConfig;
+        if (!preferSoftbus && !string.IsNullOrWhiteSpace(targetIp))
+        {
+            var addresses = GetProp(targetConfig, "Addresses");
+            var createAddr = addresses?.GetType().GetMethod("Create", [typeof(string)]);
+            if (createAddr is not null)
+            {
+                try
+                {
+                    var onlineAddr = createAddr.Invoke(addresses, [targetIp]);
+                    if (onlineAddr is not null)
+                    {
+                        downloadTarget = onlineAddr;
+                        Emit("DOWNLOADING", $"Targeting PLCSIM virtual IP: {targetIp}");
+                    }
+                }
+                catch
+                {
+                    // Fall back to targetConfig (uses offline configured IP in template project)
+                }
+            }
+        }
+
         var dlOptionsType = api.RequireType("Siemens.Engineering.Download.DownloadOptions");
         var hwVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Hardware"));
         var swVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Software"));
@@ -284,7 +324,7 @@ internal static class Program
             .FirstOrDefault(m => m.Name == "Download" && m.GetParameters().Length == 4)
             ?? throw new MissingMethodException("DownloadProvider.Download(IConfiguration, pre, post, DownloadOptions) not found.");
 
-        var result = downloadMethod.Invoke(dlProvider, [targetConfig, preDelegate, postDelegate, loadOptions])
+        var result = downloadMethod.Invoke(dlProvider, [downloadTarget, preDelegate, postDelegate, loadOptions])
             ?? throw new InvalidOperationException("DownloadProvider.Download returned null.");
 
         var diags = new List<DiagEntry>();
@@ -314,6 +354,11 @@ internal static class Program
         if (cfg is null) return;
         var type = cfg.GetType();
         var typeName = type.Name;
+        var msg = GetProp(cfg, "Message")?.ToString();
+        if (!string.IsNullOrWhiteSpace(msg))
+        {
+            Emit("DOWNLOADING", $"[{(isPre ? "Pre" : "Post")}-Download {typeName}] {msg}");
+        }
 
         // Handle checkbox confirmations (e.g. CheckBeforeDownloadConfiguration)
         var checkedProp = type.GetProperty("Checked") ?? type.GetProperty("IsChecked");

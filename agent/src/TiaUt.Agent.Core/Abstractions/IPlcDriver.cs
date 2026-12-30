@@ -129,5 +129,8 @@ public interface IPlcDriver
         PlcCpuFamily cpuFamily,
         string instanceName,
         string vsmcOutputDir,
+        string communicationMode = "tcpip",
+        string? ipAddress = null,
+        string? subnetMask = null,
         CancellationToken ct = default);
 }

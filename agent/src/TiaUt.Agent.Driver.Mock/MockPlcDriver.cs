@@ -29,6 +29,9 @@ public sealed class MockPlcDriver : IPlcDriver
         PlcCpuFamily cpuFamily,
         string instanceName,
         string vsmcOutputDir,
+        string communicationMode = "tcpip",
+        string? ipAddress = null,
+        string? subnetMask = null,
         CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.Combine(vsmcOutputDir, "SIMATIC.S7S"));

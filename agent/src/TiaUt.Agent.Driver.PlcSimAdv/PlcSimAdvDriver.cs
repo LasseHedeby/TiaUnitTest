@@ -91,6 +91,9 @@ public sealed class PlcSimAdvDriver : IPlcDriver
         PlcCpuFamily cpuFamily,
         string instanceName,
         string vsmcOutputDir,
+        string communicationMode = "tcpip",
+        string? ipAddress = null,
+        string? subnetMask = null,
         CancellationToken ct = default)
     {
         return await Task.Run<IAsyncDisposable>(() =>
@@ -100,15 +103,25 @@ public sealed class PlcSimAdvDriver : IPlcDriver
             var cpuEnumValue = ResolveCpuTypeEnum(cpuFamily);
             var instance = RegisterNewInstance(cpuEnumValue, instanceName);
             SetStoragePath(instance, vsmcOutputDir);
-            // Force Softbus so TIA Portal Openness downloads via the "PLCSIM" interface with zero IP setup.
-            TrySetCommunicationInterfaceSoftbus(instance);
+
+            var useSoftbus = string.Equals(communicationMode, "softbus", StringComparison.OrdinalIgnoreCase);
+            TrySetCommunicationInterface(instance, useSoftbus ? "Softbus" : "TCPIP");
+
             // Power on in Default mode (not frozen) so TIA Openness DownloadProvider can discover & download HW+SW.
             InvokeWithOptionalTimeout(instance, "PowerOn", 60_000u);
+
+            if (!useSoftbus && !string.IsNullOrWhiteSpace(ipAddress))
+            {
+                TryConfigureIpSuite(instance, ipAddress, subnetMask ?? "255.255.255.0", "0.0.0.0");
+                // Give the PLCSIM Virtual Ethernet Adapter a brief moment to bind the IP suite
+                Thread.Sleep(500);
+            }
+
             return new DownloadTargetHandle(instance, instanceName, _logger);
         }, ct);
     }
 
-    private static void TrySetCommunicationInterfaceSoftbus(object instance)
+    private void TrySetCommunicationInterface(object instance, string desiredMode)
     {
         var prop = instance.GetType().GetProperty("CommunicationInterface");
         if (prop is null || !prop.CanWrite || !prop.PropertyType.IsEnum)
@@ -116,11 +129,65 @@ public sealed class PlcSimAdvDriver : IPlcDriver
             return;
         }
         var names = Enum.GetNames(prop.PropertyType);
-        var match = names.FirstOrDefault(n => string.Equals(n, "Softbus", StringComparison.OrdinalIgnoreCase))
-            ?? names.FirstOrDefault(n => n.Contains("Softbus", StringComparison.OrdinalIgnoreCase));
+        var match = names.FirstOrDefault(n => string.Equals(n, desiredMode, StringComparison.OrdinalIgnoreCase))
+            ?? names.FirstOrDefault(n => n.Contains(desiredMode, StringComparison.OrdinalIgnoreCase));
         if (match is not null)
         {
             prop.SetValue(instance, Enum.Parse(prop.PropertyType, match));
+            _logger.LogInformation("Set PLCSIM CommunicationInterface={Mode} (available: [{All}])", match, string.Join(", ", names));
+        }
+    }
+
+    private void TryConfigureIpSuite(object instance, string ip, string mask, string gateway)
+    {
+        try
+        {
+            var ipSuiteType = _api.ApiAssembly.GetType("Siemens.Simatic.Simulation.Runtime.SIPSuite4");
+            if (ipSuiteType is null)
+            {
+                _logger.LogWarning("SIPSuite4 type not found in PLCSIM Advanced API; skipping SetIPSuite.");
+                return;
+            }
+
+            object? suite = null;
+            var ctor3 = ipSuiteType.GetConstructor([typeof(string), typeof(string), typeof(string)]);
+            if (ctor3 is not null)
+            {
+                suite = ctor3.Invoke([ip, mask, gateway]);
+            }
+            if (suite is null)
+            {
+                _logger.LogWarning("SIPSuite4(string, string, string) constructor not found; skipping SetIPSuite.");
+                return;
+            }
+
+            var setMethod = instance.GetType()
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .FirstOrDefault(m => m.Name == "SetIPSuite" && m.GetParameters().Length == 3);
+            if (setMethod is not null)
+            {
+                var p0Type = setMethod.GetParameters()[0].ParameterType;
+                object ifaceIndex = p0Type == typeof(uint) ? 0u : Convert.ChangeType(0, p0Type);
+                setMethod.Invoke(instance, [ifaceIndex, suite, true]);
+                _logger.LogInformation("Configured PLCSIM virtual IP suite: {Ip}/{Mask}", ip, mask);
+                return;
+            }
+
+            var setMethod2 = instance.GetType()
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .FirstOrDefault(m => m.Name == "SetIPSuite" && m.GetParameters().Length == 2);
+            if (setMethod2 is not null)
+            {
+                var p0Type = setMethod2.GetParameters()[0].ParameterType;
+                object ifaceIndex = p0Type == typeof(uint) ? 0u : Convert.ChangeType(0, p0Type);
+                setMethod2.Invoke(instance, [ifaceIndex, suite]);
+                _logger.LogInformation("Configured PLCSIM virtual IP suite: {Ip}/{Mask}", ip, mask);
+            }
+        }
+        catch (Exception ex)
+        {
+            var inner = ex is TargetInvocationException tie && tie.InnerException is not null ? tie.InnerException : ex;
+            _logger.LogWarning(inner, "SetIPSuite({Ip}/{Mask}) failed: {Msg}", ip, mask, inner.Message);
         }
     }
 

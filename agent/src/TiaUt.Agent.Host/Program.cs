@@ -97,7 +97,10 @@ builder.Services.AddSingleton<IPlcBuilder>(sp =>
         sp.GetRequiredService<TemplateRegistry>(),
         workerPath,
         Path.Combine(options.DataDir, "builds"),
-        sp.GetRequiredService<ILogger<OpennessProcessBuilder>>());
+        sp.GetRequiredService<ILogger<OpennessProcessBuilder>>(),
+        options.PlcsimInterface,
+        options.PlcsimIp,
+        options.PlcsimSubnetMask);
 });
 
 var app = builder.Build();
@@ -127,7 +130,10 @@ internal sealed record AgentHostOptions(
     string? TlsPfxPassword,
     bool EnableOpenness,
     string? TemplateDir,
-    string? OpennessWorkerPath)
+    string? OpennessWorkerPath,
+    string PlcsimInterface,
+    string PlcsimIp,
+    string PlcsimSubnetMask)
 {
     public static AgentHostOptions Parse(string[] args)
     {
@@ -144,6 +150,9 @@ internal sealed record AgentHostOptions(
         var enableOpenness = false;
         var templateDir = Environment.GetEnvironmentVariable("TIAUT_TEMPLATE_DIR");
         var opennessWorker = Environment.GetEnvironmentVariable("TIAUT_OPENNESS_WORKER");
+        var plcsimInterface = Environment.GetEnvironmentVariable("TIAUT_PLCSIM_INTERFACE") ?? "tcpip";
+        var plcsimIp = Environment.GetEnvironmentVariable("TIAUT_PLCSIM_IP") ?? "192.168.0.1";
+        var plcsimMask = Environment.GetEnvironmentVariable("TIAUT_PLCSIM_MASK") ?? "255.255.255.0";
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -161,6 +170,9 @@ internal sealed record AgentHostOptions(
                 case "--enable-openness": enableOpenness = true; break;
                 case "--template-dir": templateDir = Next(); break;
                 case "--openness-worker": opennessWorker = Next(); break;
+                case "--plcsim-interface": plcsimInterface = Next(); break;
+                case "--plcsim-ip": plcsimIp = Next(); break;
+                case "--plcsim-mask": plcsimMask = Next(); break;
             }
         }
 
@@ -170,6 +182,7 @@ internal sealed record AgentHostOptions(
 
         return new AgentHostOptions(
             ip, port, driver, maxInstances, dataDir, authToken, plcsimApiPath,
-            tlsPfx, tlsPass, enableOpenness, templateDir, opennessWorker);
+            tlsPfx, tlsPass, enableOpenness, templateDir, opennessWorker,
+            plcsimInterface, plcsimIp, plcsimMask);
     }
 }

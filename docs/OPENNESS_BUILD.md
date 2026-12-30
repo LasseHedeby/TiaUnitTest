@@ -30,7 +30,7 @@ Phase 3 lets you compile standalone `.scl` / `.db` / `.udt` files (or an existin
 
 ## 2. Start the Windows Agent with Openness Enabled
 
-`BuildService` is **disabled by default** and requires `--enable-openness` and `--template-dir`:
+`BuildService` is **disabled by default** and requires `--enable-openness` and `--template-dir`. By default, `TiaUnitTest` uses **TCP/IP Single Adapter (`Siemens PLCSIM Virtual Ethernet Adapter`)** (`--plcsim-interface tcpip`, `--plcsim-ip 192.168.0.1`) so TCP socket, MQTT, OPC UA, and WinCC Unified HMI simulations work seamlessly (pass `--plcsim-ip` matching your template CPU's IP, and ensure Windows' `Siemens PLCSIM Virtual Ethernet Adapter` shares that subnet):
 
 ```powershell
 .\dist\win-x64\TiaUt.Agent.Host.exe `
@@ -40,7 +40,9 @@ Phase 3 lets you compile standalone `.scl` / `.db` / `.udt` files (or an existin
   --tls-pfx ".\certs\agent.pfx" `
   --tls-pfx-password "change-me" `
   --enable-openness `
-  --template-dir "C:\TiaUnitTest\templates"
+  --template-dir "C:\TiaUnitTest\templates" `
+  --plcsim-interface tcpip `
+  --plcsim-ip "192.168.0.1"
 ```
 
 ---

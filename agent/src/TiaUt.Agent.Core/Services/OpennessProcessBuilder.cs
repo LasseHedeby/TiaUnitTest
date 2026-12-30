@@ -105,6 +105,9 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
     private readonly TemplateRegistry _templates;
     private readonly string _workerExecutable;
     private readonly string _buildsRootDir;
+    private readonly string _communicationMode;
+    private readonly string _downloadIp;
+    private readonly string _downloadSubnetMask;
     private readonly ILogger<OpennessProcessBuilder> _logger;
     private readonly SemaphoreSlim _buildGate = new(1, 1);
 
@@ -115,7 +118,10 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
         TemplateRegistry templates,
         string workerExecutable,
         string buildsRootDir,
-        ILogger<OpennessProcessBuilder> logger)
+        ILogger<OpennessProcessBuilder> logger,
+        string communicationMode = "tcpip",
+        string downloadIp = "192.168.0.1",
+        string downloadSubnetMask = "255.255.255.0")
     {
         _driver = driver;
         _artifacts = artifacts;
@@ -123,6 +129,9 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
         _templates = templates;
         _workerExecutable = workerExecutable;
         _buildsRootDir = Path.GetFullPath(buildsRootDir);
+        _communicationMode = communicationMode;
+        _downloadIp = downloadIp;
+        _downloadSubnetMask = downloadSubnetMask;
         _logger = logger;
         Directory.CreateDirectory(_buildsRootDir);
     }
@@ -219,7 +228,7 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
 
             yield return new BuildProgressEvent(
                 "BOOTING_PLCSIM",
-                $"Starting temporary {request.CpuFamily} PLCSIM Advanced V8.0 target...",
+                $"Starting temporary {request.CpuFamily} PLCSIM Advanced V8.0 target ({_communicationMode}, ip={_downloadIp})...",
                 Array.Empty<BuildDiagnosticItem>());
 
             var plcsimInstanceName = $"TiaUtBuild_{buildId}";
@@ -228,14 +237,23 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
             var allDiagnostics = new List<BuildDiagnosticItem>();
             string? failureMessage = null;
 
-            await using (await _driver.AcquireDownloadTargetAsync(request.CpuFamily, plcsimInstanceName, vsmcOutDir, ct))
+            await using (await _driver.AcquireDownloadTargetAsync(
+                request.CpuFamily,
+                plcsimInstanceName,
+                vsmcOutDir,
+                _communicationMode,
+                _downloadIp,
+                _downloadSubnetMask,
+                ct))
             {
                 var jobPayload = new
                 {
                     ProjectFile = copiedProjectFile,
                     PlcName = request.PlcName ?? string.Empty,
                     SourceFiles = sourcePaths,
-                    PlcsimInstanceName = plcsimInstanceName
+                    PlcsimInstanceName = plcsimInstanceName,
+                    CommunicationMode = _communicationMode,
+                    TargetIp = _downloadIp
                 };
                 await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(jobPayload), ct);
 
