@@ -104,6 +104,8 @@ public sealed class PlcSimAdvDriver : IPlcDriver
             var instance = RegisterNewInstance(cpuEnumValue, instanceName);
             SetStoragePath(instance, vsmcOutputDir);
 
+            LogNetworkCapabilities(instance);
+
             var useSoftbus = string.Equals(communicationMode, "softbus", StringComparison.OrdinalIgnoreCase);
             TrySetCommunicationInterface(instance, useSoftbus ? "Softbus" : "TCPIP");
 
@@ -121,21 +123,72 @@ public sealed class PlcSimAdvDriver : IPlcDriver
         }, ct);
     }
 
+    private void LogNetworkCapabilities(object instance)
+    {
+        bool IsNetName(string n) =>
+            n.Contains("Comm", StringComparison.OrdinalIgnoreCase) ||
+            n.Contains("Net", StringComparison.OrdinalIgnoreCase) ||
+            n.Contains("Interface", StringComparison.OrdinalIgnoreCase) ||
+            n.Contains("IP", StringComparison.OrdinalIgnoreCase) ||
+            n.Contains("Eth", StringComparison.OrdinalIgnoreCase) ||
+            n.Contains("Adapter", StringComparison.OrdinalIgnoreCase);
+
+        var instProps = instance.GetType()
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => IsNetName(p.Name))
+            .Select(p => $"{p.PropertyType.Name} {p.Name}{(p.CanWrite ? "(rw)" : "(r)")}");
+        var instMethods = instance.GetType()
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Where(m => !m.IsSpecialName && IsNetName(m.Name))
+            .Select(m => $"{m.Name}({string.Join(", ", m.GetParameters().Select(p => $"{p.ParameterType.Name} {p.Name}"))})");
+        var mgrMembers = _api.RuntimeManagerType
+            .GetMembers(BindingFlags.Public | BindingFlags.Static)
+            .Where(m => IsNetName(m.Name))
+            .Select(m => m.Name)
+            .Distinct();
+
+        _logger.LogInformation(
+            "PLCSIM network capabilities: InstProps=[{Props}], InstMethods=[{Methods}], MgrMembers=[{Mgr}]",
+            string.Join("; ", instProps), string.Join("; ", instMethods), string.Join(", ", mgrMembers));
+    }
+
     private void TrySetCommunicationInterface(object instance, string desiredMode)
     {
-        var prop = instance.GetType().GetProperty("CommunicationInterface");
-        if (prop is null || !prop.CanWrite || !prop.PropertyType.IsEnum)
+        var prop = instance.GetType().GetProperty("CommunicationInterface")
+            ?? instance.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .FirstOrDefault(p => p.PropertyType.Name.Contains("CommunicationInterface", StringComparison.OrdinalIgnoreCase));
+
+        if (prop is not null && prop.CanWrite && prop.PropertyType.IsEnum)
         {
-            return;
+            var names = Enum.GetNames(prop.PropertyType);
+            var match = names.FirstOrDefault(n => string.Equals(n, desiredMode, StringComparison.OrdinalIgnoreCase))
+                ?? names.FirstOrDefault(n => n.Contains(desiredMode, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+            {
+                prop.SetValue(instance, Enum.Parse(prop.PropertyType, match));
+                _logger.LogInformation("Set PLCSIM {Prop}={Mode} (available: [{All}])", prop.Name, match, string.Join(", ", names));
+                return;
+            }
         }
-        var names = Enum.GetNames(prop.PropertyType);
-        var match = names.FirstOrDefault(n => string.Equals(n, desiredMode, StringComparison.OrdinalIgnoreCase))
-            ?? names.FirstOrDefault(n => n.Contains(desiredMode, StringComparison.OrdinalIgnoreCase));
-        if (match is not null)
+
+        // Also check method-based setter e.g. SetCommunicationInterface(ECommunicationInterface)
+        var method = instance.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .FirstOrDefault(m => m.Name.Contains("CommunicationInterface", StringComparison.OrdinalIgnoreCase) && m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType.IsEnum);
+        if (method is not null)
         {
-            prop.SetValue(instance, Enum.Parse(prop.PropertyType, match));
-            _logger.LogInformation("Set PLCSIM CommunicationInterface={Mode} (available: [{All}])", match, string.Join(", ", names));
+            var enumType = method.GetParameters()[0].ParameterType;
+            var names = Enum.GetNames(enumType);
+            var match = names.FirstOrDefault(n => string.Equals(n, desiredMode, StringComparison.OrdinalIgnoreCase))
+                ?? names.FirstOrDefault(n => n.Contains(desiredMode, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+            {
+                method.Invoke(instance, [Enum.Parse(enumType, match)]);
+                _logger.LogInformation("Invoked PLCSIM {Method}({Mode}) (available: [{All}])", method.Name, match, string.Join(", ", names));
+                return;
+            }
         }
+
+        _logger.LogWarning("No writable CommunicationInterface property/method found on PLCSIM IInstance for mode '{Mode}'.", desiredMode);
     }
 
     private void TryConfigureIpSuite(object instance, string ip, string mask, string gateway)

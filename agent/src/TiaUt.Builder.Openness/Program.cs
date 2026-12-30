@@ -13,6 +13,7 @@ internal sealed class BuildJobManifest
     public string PlcsimInstanceName { get; set; } = string.Empty;
     public string CommunicationMode { get; set; } = "tcpip";
     public string TargetIp { get; set; } = string.Empty;
+    public bool WithUserInterface { get; set; }
     public string? OpennessApiDir { get; set; }
 }
 
@@ -41,14 +42,14 @@ internal static class Program
 
             Emit("OPENING_TIA", $"Loading TIA Portal Openness API for {Path.GetFileName(job.ProjectFile)}...");
             var api = OpennessAssemblyLoader.InitializeForProject(job.ProjectFile, job.OpennessApiDir);
-            Emit("OPENING_TIA", $"Loaded Openness {api.DetectedVersion} from {api.ApiDirectory}; starting headless TIA Portal...");
-
             var tiaPortalType = api.RequireType("Siemens.Engineering.TiaPortal");
             var tiaModeEnum = api.RequireType("Siemens.Engineering.TiaPortalMode");
-            var headlessMode = Enum.Parse(tiaModeEnum, "WithoutUserInterface");
+            var modeName = job.WithUserInterface ? "WithUserInterface" : "WithoutUserInterface";
+            Emit("OPENING_TIA", $"Loaded Openness {api.DetectedVersion} from {api.ApiDirectory}; starting TIA Portal ({modeName})...");
+            var tiaMode = Enum.Parse(tiaModeEnum, modeName);
 
-            using var tiaPortal = (IDisposable)(Activator.CreateInstance(tiaPortalType, headlessMode)
-                ?? throw new InvalidOperationException("Failed to start headless TiaPortal instance."));
+            using var tiaPortal = (IDisposable)(Activator.CreateInstance(tiaPortalType, tiaMode)
+                ?? throw new InvalidOperationException("Failed to start TiaPortal instance."));
 
             object? project = null;
             try

@@ -108,6 +108,7 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
     private readonly string _communicationMode;
     private readonly string _downloadIp;
     private readonly string _downloadSubnetMask;
+    private readonly bool _withUserInterface;
     private readonly ILogger<OpennessProcessBuilder> _logger;
     private readonly SemaphoreSlim _buildGate = new(1, 1);
 
@@ -121,7 +122,8 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
         ILogger<OpennessProcessBuilder> logger,
         string communicationMode = "tcpip",
         string downloadIp = "192.168.0.1",
-        string downloadSubnetMask = "255.255.255.0")
+        string downloadSubnetMask = "255.255.255.0",
+        bool withUserInterface = false)
     {
         _driver = driver;
         _artifacts = artifacts;
@@ -132,6 +134,7 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
         _communicationMode = communicationMode;
         _downloadIp = downloadIp;
         _downloadSubnetMask = downloadSubnetMask;
+        _withUserInterface = withUserInterface;
         _logger = logger;
         Directory.CreateDirectory(_buildsRootDir);
     }
@@ -253,7 +256,8 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
                     SourceFiles = sourcePaths,
                     PlcsimInstanceName = plcsimInstanceName,
                     CommunicationMode = _communicationMode,
-                    TargetIp = _downloadIp
+                    TargetIp = _downloadIp,
+                    WithUserInterface = _withUserInterface
                 };
                 await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(jobPayload), ct);
 

@@ -100,7 +100,8 @@ builder.Services.AddSingleton<IPlcBuilder>(sp =>
         sp.GetRequiredService<ILogger<OpennessProcessBuilder>>(),
         options.PlcsimInterface,
         options.PlcsimIp,
-        options.PlcsimSubnetMask);
+        options.PlcsimSubnetMask,
+        options.TiaWithUi);
 });
 
 var app = builder.Build();
@@ -133,7 +134,8 @@ internal sealed record AgentHostOptions(
     string? OpennessWorkerPath,
     string PlcsimInterface,
     string PlcsimIp,
-    string PlcsimSubnetMask)
+    string PlcsimSubnetMask,
+    bool TiaWithUi)
 {
     public static AgentHostOptions Parse(string[] args)
     {
@@ -153,6 +155,7 @@ internal sealed record AgentHostOptions(
         var plcsimInterface = Environment.GetEnvironmentVariable("TIAUT_PLCSIM_INTERFACE") ?? "tcpip";
         var plcsimIp = Environment.GetEnvironmentVariable("TIAUT_PLCSIM_IP") ?? "192.168.0.1";
         var plcsimMask = Environment.GetEnvironmentVariable("TIAUT_PLCSIM_MASK") ?? "255.255.255.0";
+        var tiaWithUi = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -173,6 +176,7 @@ internal sealed record AgentHostOptions(
                 case "--plcsim-interface": plcsimInterface = Next(); break;
                 case "--plcsim-ip": plcsimIp = Next(); break;
                 case "--plcsim-mask": plcsimMask = Next(); break;
+                case "--tia-ui": tiaWithUi = true; break;
             }
         }
 
@@ -183,6 +187,6 @@ internal sealed record AgentHostOptions(
         return new AgentHostOptions(
             ip, port, driver, maxInstances, dataDir, authToken, plcsimApiPath,
             tlsPfx, tlsPass, enableOpenness, templateDir, opennessWorker,
-            plcsimInterface, plcsimIp, plcsimMask);
+            plcsimInterface, plcsimIp, plcsimMask, tiaWithUi);
     }
 }
