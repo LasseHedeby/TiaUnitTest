@@ -57,7 +57,7 @@ dotnet run --project agent/src/TiaUt.Agent.Host -c Release -- `
   --auth-token "replace-with-strong-token"
 ```
 
-See [examples/HOW_TO_EXPORT_VSMC.md](examples/HOW_TO_EXPORT_VSMC.md) for capturing a `.vsmc.zip` from PLCSIM Advanced V8.0.
+See [examples/HOW_TO_EXPORT_VSMC.md](examples/HOW_TO_EXPORT_VSMC.md) for capturing a `.vsmc.zip` from PLCSIM Advanced V8.0, and [docs/TLS_AND_PACKAGING.md](docs/TLS_AND_PACKAGING.md) for building a standalone single-file `TiaUt.Agent.Host.exe` (`scripts/publish_agent_win.ps1`) and enabling TLS.
 
 ## Repository Layout
 

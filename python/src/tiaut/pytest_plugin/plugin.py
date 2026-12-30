@@ -81,6 +81,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Optional Bearer auth token for remote TiaUnitTest Agent.",
     )
     group.addoption(
+        "--tiaut-tls-ca",
+        action="store",
+        default=os.environ.get("TIAUT_TLS_CA", ""),
+        help="Optional PEM CA/server certificate path for TLS gRPC connections.",
+    )
+    group.addoption(
         "--tiaut-vsmc",
         action="store",
         default=os.environ.get("TIAUT_VSMC", ""),
@@ -131,6 +137,8 @@ def tiaut_agent(request: pytest.FixtureRequest) -> Generator[AgentClient, None, 
     use_mock: bool = bool(request.config.getoption("--tiaut-mock"))
     address: str = str(request.config.getoption("--tiaut-agent") or "")
     token: str | None = str(request.config.getoption("--tiaut-token") or "") or None
+    tls_ca_raw: str = str(request.config.getoption("--tiaut-tls-ca") or "")
+    tls_ca = Path(tls_ca_raw) if (tls_ca_raw and not use_mock) else None
 
     mock_server: InProcessMockAgent | None = None
     if use_mock:
@@ -139,7 +147,7 @@ def tiaut_agent(request: pytest.FixtureRequest) -> Generator[AgentClient, None, 
     elif not address:
         pytest.skip("No TiaUnitTest agent configured. Pass --tiaut-agent <host:port> or --tiaut-mock.")
 
-    client = AgentClient(address, auth_token=token)
+    client = AgentClient(address, auth_token=token, tls_ca_cert=tls_ca)
     try:
         yield client
     finally:

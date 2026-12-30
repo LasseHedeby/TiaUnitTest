@@ -86,6 +86,7 @@ def run(
     paths: Annotated[list[Path], typer.Argument(help="YAML test files or directories to run.")],
     agent: Annotated[str | None, typer.Option("--agent", "-a", help="Agent gRPC address (host:port).")] = None,
     token: Annotated[str | None, typer.Option("--token", envvar="TIAUT_AUTH_TOKEN", help="Bearer token.")] = None,
+    tls_ca: Annotated[Path | None, typer.Option("--tls-ca", envvar="TIAUT_TLS_CA", help="PEM CA/server cert for TLS.")] = None,
     mock: Annotated[bool, typer.Option("--mock", help="Run against an in-process mock gRPC Agent.")] = False,
     vsmc: Annotated[Path | None, typer.Option("--vsmc", help="Override .vsmc.zip path from YAML.")] = None,
     filter_name: Annotated[str | None, typer.Option("-k", "--filter", help="Substring filter on test case name.")] = None,
@@ -105,7 +106,7 @@ def run(
     results: list[SuiteResult] = []
     ui_lock = threading.Lock()
     try:
-        with AgentClient(address, auth_token=token) as client:
+        with AgentClient(address, auth_token=token, tls_ca_cert=None if mock else tls_ca) as client:
             if quiet:
                 for suite_path in suites:
                     results.append(
@@ -181,13 +182,14 @@ def run(
 def doctor(
     agent: Annotated[str | None, typer.Option("--agent", "-a", help="Agent gRPC address (host:port).")] = None,
     token: Annotated[str | None, typer.Option("--token", envvar="TIAUT_AUTH_TOKEN", help="Bearer token.")] = None,
+    tls_ca: Annotated[Path | None, typer.Option("--tls-ca", envvar="TIAUT_TLS_CA", help="PEM CA/server cert for TLS.")] = None,
     mock: Annotated[bool, typer.Option("--mock", help="Check an in-process mock gRPC Agent.")] = False,
 ) -> None:
     """Verify connectivity, latency, PLCSIM Advanced version, and permissions on the Agent."""
     address, managed = _resolve_agent(agent, use_mock=mock, token=token)
     try:
         t0 = time.perf_counter()
-        with AgentClient(address, auth_token=token) as client:
+        with AgentClient(address, auth_token=token, tls_ca_cert=None if mock else tls_ca) as client:
             info = client.get_info()
         rtt_ms = (time.perf_counter() - t0) * 1000.0
 
@@ -277,9 +279,10 @@ def gen_harness(
 def list_sessions(
     agent: Annotated[str, typer.Option("--agent", "-a", envvar="TIAUT_AGENT", help="Agent gRPC address.")],
     token: Annotated[str | None, typer.Option("--token", envvar="TIAUT_AUTH_TOKEN", help="Bearer token.")] = None,
+    tls_ca: Annotated[Path | None, typer.Option("--tls-ca", envvar="TIAUT_TLS_CA", help="PEM CA/server cert for TLS.")] = None,
 ) -> None:
     """List active leased virtual PLC sessions on the Agent."""
-    with AgentClient(agent, auth_token=token) as client:
+    with AgentClient(agent, auth_token=token, tls_ca_cert=tls_ca) as client:
         sessions = client.list_sessions()
 
     if not sessions:
@@ -301,8 +304,9 @@ def kill_session(
     session_id: Annotated[str, typer.Argument(help="Session ID to destroy.")],
     agent: Annotated[str, typer.Option("--agent", "-a", envvar="TIAUT_AGENT", help="Agent gRPC address.")],
     token: Annotated[str | None, typer.Option("--token", envvar="TIAUT_AUTH_TOKEN", help="Bearer token.")] = None,
+    tls_ca: Annotated[Path | None, typer.Option("--tls-ca", envvar="TIAUT_TLS_CA", help="PEM CA/server cert for TLS.")] = None,
 ) -> None:
     """Forcefully terminate and clean up a leased virtual PLC session."""
-    with AgentClient(agent, auth_token=token) as client:
+    with AgentClient(agent, auth_token=token, tls_ca_cert=tls_ca) as client:
         client.destroy_session(session_id)
     console.print(f"[green]Destroyed session {session_id}[/green]")

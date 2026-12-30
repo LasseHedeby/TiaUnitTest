@@ -24,10 +24,13 @@ TestResults/
 Siemens.Simatic.Simulation.Runtime.Api*.dll
 Siemens.Engineering*.dll
 
-# Reports, generated harnesses & OS
+# Reports, generated harnesses, TLS secrets & OS
 junit*.xml
 *-junit.xml
 report*.json
 generated_harness/
+certs/
+*.pfx
+*.key
 .DS_Store
 Thumbs.db
