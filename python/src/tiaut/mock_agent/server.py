@@ -310,7 +310,7 @@ class _SessionServicer(pb_grpc.SessionServiceServicer):
 
     def GetAgentInfo(self, request: pb.GetAgentInfoRequest, context: grpc.ServicerContext) -> pb.GetAgentInfoResponse:
         return pb.GetAgentInfoResponse(
-            agent_version="0.2.0-pymock",
+            agent_version="0.2.1-pymock",
             driver_name="mock-python",
             plcsim_api_version="mock-1.0",
             os_description=f"{platform.system()} {platform.release()}",

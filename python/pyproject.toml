@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tiaut"
-version = "0.2.0"
+version = "0.2.1"
 description = "Cross-platform open-source unit testing framework for Siemens SIMATIC S7-1500 & S7-1200 G2 PLCs using PLCSIM Advanced"
 readme = "README.md"
 license = { text = "MIT" }

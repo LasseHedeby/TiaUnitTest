@@ -8,7 +8,7 @@ Cross-platform (**Linux, Windows, macOS**) Python CLI, declarative YAML runner, 
 
 ```bash
 # From a GitHub Release wheel:
-pip install tiaut-0.2.0-py3-none-any.whl
+pip install tiaut-0.2.1-py3-none-any.whl
 
 # Or from source with uv:
 uv --project python sync --extra dev

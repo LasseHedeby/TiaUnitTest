@@ -3,7 +3,7 @@
 from tiaut.client.session import AgentClient, PlcSession
 from tiaut.client.types import ApproxValue, CpuType, IecValue, ResetMode, Time, approx
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "AgentClient",

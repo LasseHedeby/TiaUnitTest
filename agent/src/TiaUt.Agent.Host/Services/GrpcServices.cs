@@ -99,7 +99,7 @@ public sealed class ArtifactGrpcService : ArtifactService.ArtifactServiceBase
 
 public sealed class SessionGrpcService : SessionService.SessionServiceBase
 {
-    private const string AgentVersion = "0.2.0";
+    private const string AgentVersion = "0.2.1";
     private readonly SessionManager _sessions;
     private readonly IPlcDriver _driver;
 

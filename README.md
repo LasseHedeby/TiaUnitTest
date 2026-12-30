@@ -60,7 +60,7 @@ flowchart LR
 
 ---
 
-## Key Capabilities (PoC `v0.2.0`)
+## Key Capabilities (PoC `v0.2.1`)
 
 * **Automated Headless TIA Portal V20/V21 Openness Build Pipeline (`tiaut build`):**
   * Compiles standalone `.scl` / `.db` / `.udt` files (with optional `--auto-harness` generation) from **Linux or CI** via an isolated `.NET Framework 4.8` x64 Openness worker (`TiaUt.Builder.Openness.exe`) against read-only template projects.
