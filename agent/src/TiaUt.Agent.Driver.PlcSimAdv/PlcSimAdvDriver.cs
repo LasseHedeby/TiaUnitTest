@@ -100,14 +100,14 @@ public sealed class PlcSimAdvDriver : IPlcDriver
         {
             ct.ThrowIfCancellationRequested();
             Directory.CreateDirectory(vsmcOutputDir);
+            var useSoftbus = string.Equals(communicationMode, "softbus", StringComparison.OrdinalIgnoreCase);
+            // In PLCSIM Advanced V8.0, CommunicationInterface on IInstance is read-only;
+            // the writable setting is SimulationRuntimeManager.NetworkMode (must be set BEFORE RegisterInstance/PowerOn).
+            TrySetManagerNetworkMode(useSoftbus ? "Softbus" : "TCPIP_SingleAdapter", useSoftbus ? "Softbus" : "TCPIP");
+
             var cpuEnumValue = ResolveCpuTypeEnum(cpuFamily);
             var instance = RegisterNewInstance(cpuEnumValue, instanceName);
             SetStoragePath(instance, vsmcOutputDir);
-
-            LogNetworkCapabilities(instance);
-
-            var useSoftbus = string.Equals(communicationMode, "softbus", StringComparison.OrdinalIgnoreCase);
-            TrySetCommunicationInterface(instance, useSoftbus ? "Softbus" : "TCPIP");
 
             // Power on in Default mode (not frozen) so TIA Openness DownloadProvider can discover & download HW+SW.
             InvokeWithOptionalTimeout(instance, "PowerOn", 60_000u);
@@ -115,80 +115,59 @@ public sealed class PlcSimAdvDriver : IPlcDriver
             if (!useSoftbus && !string.IsNullOrWhiteSpace(ipAddress))
             {
                 TryConfigureIpSuite(instance, ipAddress, subnetMask ?? "255.255.255.0", "0.0.0.0");
-                // Give the PLCSIM Virtual Ethernet Adapter a brief moment to bind the IP suite
                 Thread.Sleep(500);
             }
+
+            var commIf = instance.GetType().GetProperty("CommunicationInterface")?.GetValue(instance)?.ToString() ?? "unknown";
+            var ips = instance.GetType().GetProperty("ControllerIP")?.GetValue(instance) as string[] ?? Array.Empty<string>();
+            _logger.LogInformation(
+                "PLCSIM download target '{Name}' ready: CommunicationInterface={CommIf}, ControllerIP=[{Ips}]",
+                instanceName, commIf, string.Join(", ", ips));
 
             return new DownloadTargetHandle(instance, instanceName, _logger);
         }, ct);
     }
 
-    private void LogNetworkCapabilities(object instance)
+    private void TrySetManagerNetworkMode(params string[] preferredModes)
     {
-        bool IsNetName(string n) =>
-            n.Contains("Comm", StringComparison.OrdinalIgnoreCase) ||
-            n.Contains("Net", StringComparison.OrdinalIgnoreCase) ||
-            n.Contains("Interface", StringComparison.OrdinalIgnoreCase) ||
-            n.Contains("IP", StringComparison.OrdinalIgnoreCase) ||
-            n.Contains("Eth", StringComparison.OrdinalIgnoreCase) ||
-            n.Contains("Adapter", StringComparison.OrdinalIgnoreCase);
-
-        var instProps = instance.GetType()
-            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => IsNetName(p.Name))
-            .Select(p => $"{p.PropertyType.Name} {p.Name}{(p.CanWrite ? "(rw)" : "(r)")}");
-        var instMethods = instance.GetType()
-            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .Where(m => !m.IsSpecialName && IsNetName(m.Name))
-            .Select(m => $"{m.Name}({string.Join(", ", m.GetParameters().Select(p => $"{p.ParameterType.Name} {p.Name}"))})");
-        var mgrMembers = _api.RuntimeManagerType
-            .GetMembers(BindingFlags.Public | BindingFlags.Static)
-            .Where(m => IsNetName(m.Name))
-            .Select(m => m.Name)
-            .Distinct();
-
-        _logger.LogInformation(
-            "PLCSIM network capabilities: InstProps=[{Props}], InstMethods=[{Methods}], MgrMembers=[{Mgr}]",
-            string.Join("; ", instProps), string.Join("; ", instMethods), string.Join(", ", mgrMembers));
-    }
-
-    private void TrySetCommunicationInterface(object instance, string desiredMode)
-    {
-        var prop = instance.GetType().GetProperty("CommunicationInterface")
-            ?? instance.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
-                .FirstOrDefault(p => p.PropertyType.Name.Contains("CommunicationInterface", StringComparison.OrdinalIgnoreCase));
-
-        if (prop is not null && prop.CanWrite && prop.PropertyType.IsEnum)
+        try
         {
+            var prop = _api.RuntimeManagerType.GetProperty("NetworkMode", BindingFlags.Public | BindingFlags.Static);
+            if (prop is null || !prop.CanWrite || !prop.PropertyType.IsEnum)
+            {
+                _logger.LogWarning("SimulationRuntimeManager.NetworkMode property not found or not writable.");
+                return;
+            }
+
             var names = Enum.GetNames(prop.PropertyType);
-            var match = names.FirstOrDefault(n => string.Equals(n, desiredMode, StringComparison.OrdinalIgnoreCase))
-                ?? names.FirstOrDefault(n => n.Contains(desiredMode, StringComparison.OrdinalIgnoreCase));
-            if (match is not null)
+            var current = prop.GetValue(null)?.ToString();
+            string? match = null;
+            foreach (var candidate in preferredModes)
             {
-                prop.SetValue(instance, Enum.Parse(prop.PropertyType, match));
-                _logger.LogInformation("Set PLCSIM {Prop}={Mode} (available: [{All}])", prop.Name, match, string.Join(", ", names));
+                match = names.FirstOrDefault(n => string.Equals(n, candidate, StringComparison.OrdinalIgnoreCase))
+                    ?? names.FirstOrDefault(n => n.Contains(candidate, StringComparison.OrdinalIgnoreCase));
+                if (match is not null) break;
+            }
+
+            if (match is null)
+            {
+                _logger.LogWarning("No matching NetworkMode for [{Pref}]. Available: [{All}]", string.Join(", ", preferredModes), string.Join(", ", names));
                 return;
             }
-        }
 
-        // Also check method-based setter e.g. SetCommunicationInterface(ECommunicationInterface)
-        var method = instance.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .FirstOrDefault(m => m.Name.Contains("CommunicationInterface", StringComparison.OrdinalIgnoreCase) && m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType.IsEnum);
-        if (method is not null)
+            if (!string.Equals(current, match, StringComparison.OrdinalIgnoreCase))
+            {
+                prop.SetValue(null, Enum.Parse(prop.PropertyType, match));
+            }
+            _logger.LogInformation(
+                "PLCSIM SimulationRuntimeManager.NetworkMode={Mode} (prev={Prev}, available=[{All}])",
+                match, current ?? "null", string.Join(", ", names));
+        }
+        catch (Exception ex)
         {
-            var enumType = method.GetParameters()[0].ParameterType;
-            var names = Enum.GetNames(enumType);
-            var match = names.FirstOrDefault(n => string.Equals(n, desiredMode, StringComparison.OrdinalIgnoreCase))
-                ?? names.FirstOrDefault(n => n.Contains(desiredMode, StringComparison.OrdinalIgnoreCase));
-            if (match is not null)
-            {
-                method.Invoke(instance, [Enum.Parse(enumType, match)]);
-                _logger.LogInformation("Invoked PLCSIM {Method}({Mode}) (available: [{All}])", method.Name, match, string.Join(", ", names));
-                return;
-            }
+            var inner = ex is TargetInvocationException tie && tie.InnerException is not null ? tie.InnerException : ex;
+            _logger.LogWarning(inner, "Failed to set SimulationRuntimeManager.NetworkMode: {Msg}", inner.Message);
         }
-
-        _logger.LogWarning("No writable CommunicationInterface property/method found on PLCSIM IInstance for mode '{Mode}'.", desiredMode);
     }
 
     private void TryConfigureIpSuite(object instance, string ip, string mask, string gateway)
@@ -202,15 +181,12 @@ public sealed class PlcSimAdvDriver : IPlcDriver
                 return;
             }
 
-            object? suite = null;
-            var ctor3 = ipSuiteType.GetConstructor([typeof(string), typeof(string), typeof(string)]);
-            if (ctor3 is not null)
-            {
-                suite = ctor3.Invoke([ip, mask, gateway]);
-            }
+            var suite = CreateSipSuite4(ipSuiteType, ip, mask, gateway);
             if (suite is null)
             {
-                _logger.LogWarning("SIPSuite4(string, string, string) constructor not found; skipping SetIPSuite.");
+                var ctors = ipSuiteType.GetConstructors()
+                    .Select(c => $"({string.Join(", ", c.GetParameters().Select(p => $"{p.ParameterType.Name} {p.Name}"))})");
+                _logger.LogWarning("Could not construct SIPSuite4. Constructors: [{Ctors}]", string.Join("; ", ctors));
                 return;
             }
 
@@ -242,6 +218,45 @@ public sealed class PlcSimAdvDriver : IPlcDriver
             var inner = ex is TargetInvocationException tie && tie.InnerException is not null ? tie.InnerException : ex;
             _logger.LogWarning(inner, "SetIPSuite({Ip}/{Mask}) failed: {Msg}", ip, mask, inner.Message);
         }
+    }
+
+    private static object? CreateSipSuite4(Type ipSuiteType, string ip, string mask, string gateway)
+    {
+        var ctor3Str = ipSuiteType.GetConstructor([typeof(string), typeof(string), typeof(string)]);
+        if (ctor3Str is not null)
+        {
+            return ctor3Str.Invoke([ip, mask, gateway]);
+        }
+
+        // Fallback: SIPSuite4(uint ip, uint mask, uint gw) in host byte order
+        var ctor3Uint = ipSuiteType.GetConstructor([typeof(uint), typeof(uint), typeof(uint)]);
+        if (ctor3Uint is not null)
+        {
+            static uint ToUInt32(string ipv4)
+            {
+                var b = System.Net.IPAddress.Parse(ipv4).GetAddressBytes();
+                return ((uint)b[0] << 24) | ((uint)b[1] << 16) | ((uint)b[2] << 8) | b[3];
+            }
+            return ctor3Uint.Invoke([ToUInt32(ip), ToUInt32(mask), ToUInt32(gateway)]);
+        }
+
+        // Fallback: default struct + field/property assignment
+        var obj = Activator.CreateInstance(ipSuiteType);
+        if (obj is null) return null;
+        void TrySet(string[] names, string val)
+        {
+            foreach (var n in names)
+            {
+                var f = ipSuiteType.GetField(n);
+                if (f is not null && f.FieldType == typeof(string)) { f.SetValue(obj, val); return; }
+                var p = ipSuiteType.GetProperty(n);
+                if (p is not null && p.CanWrite && p.PropertyType == typeof(string)) { p.SetValue(obj, val); return; }
+            }
+        }
+        TrySet(["IPAddress", "IpAddress"], ip);
+        TrySet(["SubnetMask"], mask);
+        TrySet(["DefaultGateway", "Gateway"], gateway);
+        return obj;
     }
 
     private sealed class DownloadTargetHandle : IAsyncDisposable
