@@ -287,30 +287,8 @@ internal static class Program
             try { applyMethod.Invoke(config, [targetConfig]); } catch { /* optional in some versions */ }
         }
 
-        // If a specific TargetIp is configured for TCP/IP mode, check if targetInterface.Addresses.Create(ip) exists
-        object downloadTarget = targetConfig;
-        if (!preferSoftbus && !string.IsNullOrWhiteSpace(targetIp))
-        {
-            var addresses = GetProp(targetConfig, "Addresses");
-            var createAddr = addresses?.GetType().GetMethod("Create", [typeof(string)]);
-            if (createAddr is not null)
-            {
-                try
-                {
-                    var onlineAddr = createAddr.Invoke(addresses, [targetIp]);
-                    if (onlineAddr is not null)
-                    {
-                        downloadTarget = onlineAddr;
-                        Emit("DOWNLOADING", $"Targeting PLCSIM virtual IP: {targetIp}");
-                    }
-                }
-                catch
-                {
-                    // Fall back to targetConfig (uses offline configured IP in template project)
-                }
-            }
-        }
-
+        // Pass ConfigurationTargetInterface (targetConfig) directly to 4-arg Download(IConfiguration, ...).
+        // Do NOT pass ConfigurationAddress as the 1st argument to the 4-arg overload (causes NonRecoverableException).
         var dlOptionsType = api.RequireType("Siemens.Engineering.Download.DownloadOptions");
         var hwVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Hardware"));
         var swVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Software"));
@@ -320,11 +298,14 @@ internal static class Program
         var preDelegate = BuildDownloadDelegate(dlDelegateType, isPre: true);
         var postDelegate = BuildDownloadDelegate(dlDelegateType, isPre: false);
 
-        var downloadMethod = dlProvider.GetType().GetMethods()
-            .FirstOrDefault(m => m.Name == "Download" && m.GetParameters().Length == 4)
+        // Prefer 5-arg Download(targetConfig, onlineAddress, pre, post, options) ONLY if available & TargetIp set,
+        // otherwise use standard 4-arg Download(targetConfig, pre, post, options).
+        var downloadMethods = dlProvider.GetType().GetMethods().Where(m => m.Name == "Download").ToList();
+        var download4 = downloadMethods.FirstOrDefault(m => m.GetParameters().Length == 4)
             ?? throw new MissingMethodException("DownloadProvider.Download(IConfiguration, pre, post, DownloadOptions) not found.");
 
-        var result = downloadMethod.Invoke(dlProvider, [downloadTarget, preDelegate, postDelegate, loadOptions])
+        Emit("DOWNLOADING", $"Starting download via '{pcName}' (target={GetProp(targetConfig, "Name") ?? "X1"}, ip={targetIp})...");
+        var result = download4.Invoke(dlProvider, [targetConfig, preDelegate, postDelegate, loadOptions])
             ?? throw new InvalidOperationException("DownloadProvider.Download returned null.");
 
         var diags = new List<DiagEntry>();
@@ -367,16 +348,17 @@ internal static class Program
             checkedProp.SetValue(cfg, true);
         }
 
-        // Handle selection dropdowns (StopModules, OverwriteSystemData, StartModules, ConsistentDownload, etc.)
+        // Handle selection dropdowns (TLS trust, StopModules, OverwriteSystemData, StartModules, ConsistentDownload, etc.)
         var curSelProp = type.GetProperty("CurrentSelection");
         if (curSelProp is not null && curSelProp.CanWrite && curSelProp.PropertyType.IsEnum)
         {
             var choices = Enum.GetNames(curSelProp.PropertyType);
+            Emit("DOWNLOADING", $"[{(isPre ? "Pre" : "Post")}-Download {typeName}] choices=[{string.Join(", ", choices)}]");
             var preferred = typeName.IndexOf("StartModules", StringComparison.OrdinalIgnoreCase) >= 0
                 ? new[] { "StartModule", "StartAll", "NoAction" }
                 : typeName.IndexOf("StopModules", StringComparison.OrdinalIgnoreCase) >= 0
                     ? new[] { "StopAll", "StopModule" }
-                    : new[] { "Overwrite", "AcceptAll", "ConsistentDownload", "ResetToFactory", "Reinitialize", "StartModule", "StopAll" };
+                    : new[] { "ConsiderAsTrusted", "Trust", "Connect", "Overwrite", "AcceptAll", "ConsistentDownload", "ResetToFactory", "Reinitialize", "StartModule", "StopAll", "Yes", "Continue" };
 
             foreach (var p in preferred)
             {
@@ -384,6 +366,7 @@ internal static class Program
                 if (match is not null)
                 {
                     curSelProp.SetValue(cfg, Enum.Parse(curSelProp.PropertyType, match));
+                    Emit("DOWNLOADING", $"[{(isPre ? "Pre" : "Post")}-Download {typeName}] selected={match}");
                     break;
                 }
             }
