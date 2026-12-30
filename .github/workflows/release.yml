@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-agent:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: Run C# Agent tests
+        run: dotnet test agent/TiaUt.Agent.sln -c Release --verbosity normal
+      - name: Publish standalone Windows x64 Agent
+        shell: pwsh
+        run: .\scripts\publish_agent_win.ps1 -CreateZip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-agent
+          path: |
+            dist/TiaUt.Agent.Host-win-x64.zip
+            dist/TiaUt.Agent.Host-win-x64.zip.sha256
+
+  build-python-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install & test Python package
+        run: |
+          uv --project python sync --extra dev
+          uv --project python run ruff check --config python/pyproject.toml python/src python/tests examples/valve_control/test_valve_pytest.py
+          uv --project python run pytest python/tests -v
+      - name: Build wheel and sdist
+        run: |
+          uv build --project python --out-dir dist-python
+          (cd dist-python && sha256sum * > tiaut-python.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-package
+          path: dist-python/*
+
+  publish-release:
+    needs: [build-windows-agent, build-python-package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat <<'EOF' > release-notes.md
+          ## TiaUnitTest — Open-Source Cross-Platform Unit Testing for SIMATIC S7-1500 & S7-1200 G2
+
+          An open-source alternative to **TIA Portal Test Suite** backed by **S7-PLCSIM Advanced V8.0+**, running seamlessly across **Linux and Windows**.
+
+          ### Highlights
+          - **Cross-platform Python CLI (`tiaut`) & `pytest` plugin (`pytest-tiaut`)** supporting both declarative YAML suites (`*.tiaut.yaml`) and code-first `pytest` suites with pooled PLC sessions and parallel sharding (`-j`).
+          - **Standalone Windows x64 Simulation Agent (`TiaUt.Agent.Host.exe`)** on `.NET 11` with dynamic PLCSIM Advanced V8.0+ API discovery (zero proprietary Siemens DLLs bundled), SHA-256 VSMC artifact caching, and up to 16 leased virtual PLC sessions.
+          - **Deterministic execution** via `SingleStep_C` and `TimespanSynchronized_C` (`StartProcessing` + `OnSyncPointReached` nanosecond virtual time) and automatic native PLC tag type coercion.
+          - **Cross-platform SIMATIC SCL Test Harness Generator (`tiaut gen-harness`)** emitting style-compliant `TestControl.db`, `TestHarness.scl`, `InstTestHarness.db`, optional `Main [OB1]`, and starter YAML tests.
+          - **Security:** Loopback-by-default binding, mandatory Bearer token authentication for non-loopback binds, TLS support (`--tls-pfx` / `--tls-ca`), and zip-slip-protected VSMC extraction.
+
+          ### Release Assets
+          - `TiaUt.Agent.Host-win-x64.zip` (+ `.sha256`) — Self-contained Windows x64 single-file Simulation Agent executable.
+          - `tiaut-*.whl` / `tiaut-*.tar.gz` (+ `tiaut-python.sha256`) — Cross-platform Python CLI & `pytest` plugin.
+          EOF
+
+          gh release create "${TAG}" release-assets/* \
+            --title "TiaUnitTest ${TAG}" \
+            --notes-file release-notes.md
