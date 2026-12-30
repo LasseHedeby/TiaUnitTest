@@ -224,6 +224,7 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
 
             var plcsimInstanceName = $"TiaUtBuild_{buildId}";
             var workerSucceeded = false;
+            var workerEmittedFailure = false;
             var allDiagnostics = new List<BuildDiagnosticItem>();
             string? failureMessage = null;
 
@@ -272,6 +273,7 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
                         if (ev.Phase == "FAILED")
                         {
                             failureMessage = ev.Message;
+                            workerEmittedFailure = true;
                         }
                         yield return ev;
                     }
@@ -295,11 +297,14 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
 
             if (!workerSucceeded)
             {
-                yield return new BuildProgressEvent(
-                    "FAILED",
-                    failureMessage ?? "TIA Openness build failed.",
-                    allDiagnostics,
-                    Success: false);
+                if (!workerEmittedFailure)
+                {
+                    yield return new BuildProgressEvent(
+                        "FAILED",
+                        failureMessage ?? "TIA Openness build failed.",
+                        allDiagnostics,
+                        Success: false);
+                }
                 yield break;
             }
 

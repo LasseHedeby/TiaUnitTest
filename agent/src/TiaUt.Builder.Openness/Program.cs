@@ -235,12 +235,25 @@ internal static class Program
             throw new InvalidOperationException("No PN/IE PC interfaces available in TIA Portal Openness.");
         }
 
-        // Prefer PLCSIM / PLCSIM Virtual Ethernet Adapter interface
-        var pcInterface = pcInterfaces.FirstOrDefault(i =>
-                (GetProp(i, "Name")?.ToString() ?? string.Empty).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0)
+        string GetIfName(object iface) => GetProp(iface, "Name")?.ToString() ?? string.Empty;
+        Emit("DOWNLOADING", $"Available PN/IE interfaces: [{string.Join(", ", pcInterfaces.Select(GetIfName))}]");
+
+        // Prefer Softbus ("PLCSIM" / "S7-PLCSIM") over "Siemens PLCSIM Virtual Ethernet Adapter" (TCP/IP),
+        // because AcquireDownloadTargetAsync boots the temporary PLCSIM Advanced target on Softbus (zero IP setup).
+        var pcInterface =
+            pcInterfaces.FirstOrDefault(i =>
+                GetIfName(i).Equals("PLCSIM", StringComparison.OrdinalIgnoreCase) ||
+                GetIfName(i).Equals("S7-PLCSIM", StringComparison.OrdinalIgnoreCase))
+            ?? pcInterfaces.FirstOrDefault(i =>
+                GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                GetIfName(i).IndexOf("Virtual Ethernet", StringComparison.OrdinalIgnoreCase) < 0)
+            ?? pcInterfaces.FirstOrDefault(i =>
+                GetIfName(i).IndexOf("Softbus", StringComparison.OrdinalIgnoreCase) >= 0)
+            ?? pcInterfaces.FirstOrDefault(i =>
+                GetIfName(i).IndexOf("PLCSIM", StringComparison.OrdinalIgnoreCase) >= 0)
             ?? pcInterfaces[0];
 
-        var pcName = GetProp(pcInterface, "Name")?.ToString() ?? "unknown";
+        var pcName = GetIfName(pcInterface);
         Emit("DOWNLOADING", $"Using PG/PC interface: {pcName}");
 
         var targetInterfaces = ((IEnumerable)(GetProp(pcInterface, "TargetInterfaces") ?? Array.Empty<object>())).Cast<object>().ToList();
@@ -249,6 +262,14 @@ internal static class Program
             throw new InvalidOperationException($"No target interfaces found on PC interface '{pcName}'.");
         }
         var targetConfig = targetInterfaces[0];
+
+        // Explicitly apply connection configuration if supported by this TIA version
+        var applyMethod = config.GetType().GetMethods()
+            .FirstOrDefault(m => m.Name == "ApplyConfiguration" && m.GetParameters().Length == 1);
+        if (applyMethod is not null)
+        {
+            try { applyMethod.Invoke(config, [targetConfig]); } catch { /* optional in some versions */ }
+        }
 
         var dlOptionsType = api.RequireType("Siemens.Engineering.Download.DownloadOptions");
         var hwVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Hardware"));

@@ -100,10 +100,28 @@ public sealed class PlcSimAdvDriver : IPlcDriver
             var cpuEnumValue = ResolveCpuTypeEnum(cpuFamily);
             var instance = RegisterNewInstance(cpuEnumValue, instanceName);
             SetStoragePath(instance, vsmcOutputDir);
+            // Force Softbus so TIA Portal Openness downloads via the "PLCSIM" interface with zero IP setup.
+            TrySetCommunicationInterfaceSoftbus(instance);
             // Power on in Default mode (not frozen) so TIA Openness DownloadProvider can discover & download HW+SW.
             InvokeWithOptionalTimeout(instance, "PowerOn", 60_000u);
             return new DownloadTargetHandle(instance, instanceName, _logger);
         }, ct);
+    }
+
+    private static void TrySetCommunicationInterfaceSoftbus(object instance)
+    {
+        var prop = instance.GetType().GetProperty("CommunicationInterface");
+        if (prop is null || !prop.CanWrite || !prop.PropertyType.IsEnum)
+        {
+            return;
+        }
+        var names = Enum.GetNames(prop.PropertyType);
+        var match = names.FirstOrDefault(n => string.Equals(n, "Softbus", StringComparison.OrdinalIgnoreCase))
+            ?? names.FirstOrDefault(n => n.Contains("Softbus", StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            prop.SetValue(instance, Enum.Parse(prop.PropertyType, match));
+        }
     }
 
     private sealed class DownloadTargetHandle : IAsyncDisposable
