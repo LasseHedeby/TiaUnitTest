@@ -1,20 +1,25 @@
 # Windows Agent Packaging & TLS Setup Guide
 
-This guide covers building `TiaUt.Agent.Host.exe` as a standalone single-file Windows x64 executable and securing Linux <-> Windows gRPC traffic with **TLS + Bearer token authentication**.
+This guide covers building (or downloading) `TiaUt.Agent.Host.exe` as a standalone single-file Windows x64 executable and securing Linux <-> Windows gRPC traffic with **TLS + Bearer token authentication**.
+
+> [!NOTE]
+> Pre-built `TiaUt.Agent.Host-win-x64.zip` binaries (+ SHA-256 checksums) are also attached to every tagged release on [GitHub Releases](https://github.com/LasseHedeby/TiaUnitTest/releases/latest).
 
 ---
 
 ## 1. Build a Standalone Single-File `TiaUt.Agent.Host.exe`
 
-On a Windows machine with the **.NET 11 SDK (x64)** installed, run:
+On a Windows machine with the **.NET 11 SDK (x64)** installed, open PowerShell in `C:\TiaUnitTest`:
 
 ```powershell
-cd C:\TiaUnitTest
+# Allow local .ps1 scripts in this PowerShell window only (Windows defaults to Restricted)
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
 .\scripts\publish_agent_win.ps1 -CreateZip
 ```
 
 What this produces:
-* `dist\win-x64\TiaUt.Agent.Host.exe` — Self-contained single-file Windows x64 binary (no .NET runtime required on target PLCSIM hosts; IL trimming disabled so dynamic PLCSIM Advanced API loading works reliably).
+* `dist\win-x64\TiaUt.Agent.Host.exe` — Self-contained single-file Windows x64 binary (no .NET runtime required on target PLCSIM hosts; IL trimming disabled so dynamic PLCSIM Advanced V8.0 API loading works reliably).
 * `dist\TiaUt.Agent.Host-win-x64.zip` + `.sha256` checksum (when `-CreateZip` is passed).
 
 *(Need a smaller binary on hosts that already have the .NET 11 runtime? Pass `-FrameworkDependent`.)*
@@ -27,39 +32,22 @@ What this produces:
 
 Because `grpcio` validates the server certificate's **Subject Alternative Name (SAN)** against the hostname or IP you pass in `--agent <host>:50051`, include your Windows hostname (e.g. `win11-tia21.home`) and/or IP address in the SAN.
 
-### Option A — Pure PowerShell on Windows (No OpenSSL Needed)
-
-Replace `win11-tia21.home` and `192.168.1.50` with your Windows host's DNS name and/or IP, and pick a PFX password:
+### Option A — One-Command PowerShell Helper on Windows (No OpenSSL Needed)
 
 ```powershell
-$dnsName = "win11-tia21.home"
-$ipAddr  = "192.168.1.50"
-$pfxPass = ConvertTo-SecureString "change-me-pfx-pass" -Force -AsPlainText
-$outDir  = "C:\TiaUnitTest\certs"
-New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
-# 1. Create a 2-year self-signed server cert with SAN (DNS + IP)
-$cert = New-SelfSignedCertificate `
-  -Subject "CN=$dnsName" `
-  -TextExtension @("2.5.29.17={text}DNS=$dnsName&DNS=localhost&IPAddress=$ipAddr&IPAddress=127.0.0.1") `
-  -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 `
-  -KeyExportPolicy Exportable `
-  -NotAfter (Get-Date).AddYears(2) `
-  -CertStoreLocation "Cert:\CurrentUser\My"
-
-# 2. Export PFX (private key + cert) for the Windows Agent (Kestrel)
-Export-PfxCertificate -Cert $cert -FilePath "$outDir\agent.pfx" -Password $pfxPass | Out-Null
-
-# 3. Export public PEM certificate for Linux clients (--tls-ca)
-$base64 = [Convert]::ToBase64String($cert.RawData, [Base64FormattingOptions]::InsertLineBreaks)
-@(
-  "-----BEGIN CERTIFICATE-----"
-  $base64
-  "-----END CERTIFICATE-----"
-) | Set-Content -Path "$outDir\agent-ca.pem" -Encoding ascii
-
-Write-Host "Exported $outDir\agent.pfx (keep on Windows) and $outDir\agent-ca.pem (copy to Linux)."
+.\scripts\gen_tls_cert.ps1 `
+  -DnsName "win11-tia21.home" `
+  -IpAddress "192.168.1.50" `
+  -PfxPassword "change-me-pfx-pass"
 ```
+
+This creates:
+* `certs\agent.pfx` — Keep private on the Windows host.
+* `certs\agent-ca.pem` — Copy to your Linux/CI machine at `./certs/agent-ca.pem`.
+
+*(Both `certs/` and `*.pfx`/`*.key` are ignored in `.gitignore`.)*
 
 ### Option B — OpenSSL (on Ubuntu)
 
@@ -77,7 +65,7 @@ openssl pkcs12 -export \
   -passout pass:change-me-pfx-pass
 ```
 
-Copy `agent.pfx` to Windows and keep `agent-ca.pem` on Ubuntu (never commit `.pfx` or `.key` files to Git!).
+Copy `certs/agent.pfx` to Windows and keep `certs/agent-ca.pem` on Ubuntu (never commit `.pfx` or `.key` files to Git).
 
 ---
 
@@ -90,7 +78,7 @@ New-NetFirewallRule -DisplayName "TiaUnitTest Agent (gRPC 50051)" `
   -Direction Inbound -Protocol TCP -LocalPort 50051 -Action Allow
 ```
 
-Start the standalone executable in the **same Windows user session** as PLCSIM Advanced V8.0:
+Start the standalone executable in the **same Windows user session and elevation level** as PLCSIM Advanced V8.0:
 
 ```powershell
 $env:TIAUT_AUTH_TOKEN = "replace-with-strong-secret"
@@ -98,7 +86,7 @@ $env:TIAUT_AUTH_TOKEN = "replace-with-strong-secret"
 .\dist\win-x64\TiaUt.Agent.Host.exe `
   --listen 0.0.0.0:50051 `
   --driver plcsim `
-  --tls-pfx "C:\TiaUnitTest\certs\agent.pfx" `
+  --tls-pfx ".\certs\agent.pfx" `
   --tls-pfx-password "change-me-pfx-pass"
 ```
 
@@ -106,24 +94,25 @@ $env:TIAUT_AUTH_TOKEN = "replace-with-strong-secret"
 
 ## 4. Connect Over TLS from Linux / CI
 
-Pass `--tls-ca` (or set `TIAUT_TLS_CA=/path/to/agent-ca.pem`):
+Copy `agent-ca.pem` to `./certs/agent-ca.pem` and pass `--tls-ca` (or export `TIAUT_TLS_CA`):
 
 ```bash
 export TIAUT_AGENT="win11-tia21.home:50051"
 export TIAUT_AUTH_TOKEN="replace-with-strong-secret"
-export TIAUT_TLS_CA="$HOME/certs/agent-ca.pem"
+export TIAUT_TLS_CA="./certs/agent-ca.pem"
 
-# Verify TLS + auth + PLCSIM Advanced V8.0 status
+# Verify TLS + Bearer auth + PLCSIM Advanced V8.0 API detection
 tiaut doctor
 
-# Run declarative YAML suite
+# Run declarative YAML suite across 3 parallel virtual PLCs
 tiaut run examples/valve_control/test_valve.tiaut.yaml -j 3 --junit junit.xml
 
-# Run pytest suite
+# Run pooled pytest suite
 pytest examples/valve_control/test_valve_pytest.py \
   --tiaut-agent "$TIAUT_AGENT" \
   --tiaut-token "$TIAUT_AUTH_TOKEN" \
-  --tiaut-tls-ca "$TIAUT_TLS_CA" -v
+  --tiaut-tls-ca "$TIAUT_TLS_CA" \
+  --tiaut-reset cold_restart -v
 ```
 
 ---
