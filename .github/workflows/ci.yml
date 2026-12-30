@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  python-tests:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: uv --project python sync --extra dev
+      - name: Lint (ruff)
+        run: uv --project python run ruff check --config python/pyproject.toml python/src python/tests examples/valve_control/test_valve_pytest.py
+      - name: Run Python unit & gRPC end-to-end tests
+        run: uv --project python run pytest python/tests -v
+
+  csharp-agent:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: Restore & Build C# Agent
+        run: dotnet build agent/TiaUt.Agent.sln -c Release
+      - name: Run C# Agent xUnit tests
+        run: dotnet test agent/TiaUt.Agent.sln -c Release --no-build --verbosity normal

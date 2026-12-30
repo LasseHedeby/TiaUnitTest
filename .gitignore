@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+.pytest_cache/
+dist/
+build/
+.mypy_cache/
+.ruff_cache/
+
+# .NET / C#
+agent/**/bin/
+agent/**/obj/
+*.user
+*.suo
+*.vs/
+.vs/
+TestResults/
+
+# Artifacts & VSMC archives (never commit large binary memory cards or Siemens DLLs)
+*.vsmc.zip
+Siemens.Simatic.Simulation.Runtime.Api*.dll
+Siemens.Engineering*.dll
+
+# Reports, generated harnesses & OS
+junit*.xml
+*-junit.xml
+report*.json
+generated_harness/
+.DS_Store
+Thumbs.db

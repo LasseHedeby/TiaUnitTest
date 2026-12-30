@@ -1,0 +1,76 @@
+schema_version: 1
+suite: ValveControlTests
+
+target:
+  vsmc: ./demo_valve.vsmc.zip
+  cpu_type: S7_1500
+  dbs: ["InstValve"]
+  include_non_hmi_tags: true
+  reset_between_tests: snapshot_restore
+
+vars:
+  open_cmd: '"InstValve".openCmd'
+  opened_fb: '"InstValve".openedFeedback'
+  reset_cmd: '"InstValve".resetCmd'
+  valve_out: '"InstValve".valveOutput'
+  fault: '"InstValve".faultActive'
+  position: '"InstValve".position'
+  cycles: '"InstValve".cycleCounter'
+
+tests:
+  - name: "Faults when open feedback is missing after 5s timeout"
+    tags: ["smoke", "fault"]
+    steps:
+      - description: "Command valve open without feedback"
+        write:
+          $open_cmd: true
+          $opened_fb: false
+        run_cycles: 1
+        assert:
+          $valve_out: true
+          $fault: false
+          $cycles: 1
+
+      - description: "Advance virtual time past 5s timeout"
+        run_time: 5s
+        assert:
+          $fault: true
+          $valve_out: false
+          $position: { approx: 0.0, abs_tol: 0.01 }
+
+  - name: "Opens cleanly when feedback arrives within timeout"
+    tags: ["smoke", "nominal"]
+    steps:
+      - write:
+          $open_cmd: true
+          $opened_fb: false
+        run_time: 1s
+        assert:
+          $fault: false
+          $valve_out: true
+
+      - write:
+          $opened_fb: true
+        run_cycles: 2
+        assert:
+          $fault: false
+          $valve_out: true
+          $position: { approx: 100.0, abs_tol: 0.01 }
+
+  - name: "Resets latched fault when resetCmd is asserted"
+    tags: ["fault"]
+    steps:
+      - write:
+          $open_cmd: true
+          $opened_fb: false
+        run_time: 5s
+        assert:
+          $fault: true
+
+      - write:
+          $open_cmd: false
+          $reset_cmd: true
+        run_cycles: 1
+        assert:
+          $fault: false
+          $valve_out: false

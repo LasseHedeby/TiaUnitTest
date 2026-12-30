@@ -1,0 +1,258 @@
+syntax = "proto3";
+
+package tiaut.v1;
+
+option csharp_namespace = "TiaUt.Proto.V1";
+
+// ============================================================================
+// Common Enums & Types
+// ============================================================================
+
+enum CpuType {
+  CPU_TYPE_UNSPECIFIED = 0;
+  CPU_TYPE_S7_1500 = 1;
+  CPU_TYPE_S7_1200_G2 = 2;
+}
+
+enum OperatingState {
+  OPERATING_STATE_UNSPECIFIED = 0;
+  OPERATING_STATE_OFF = 1;
+  OPERATING_STATE_BOOTING = 2;
+  OPERATING_STATE_STOP = 3;
+  OPERATING_STATE_STARTUP = 4;
+  OPERATING_STATE_RUN = 5;
+  OPERATING_STATE_FREEZE = 6;
+}
+
+enum ResetMode {
+  RESET_MODE_UNSPECIFIED = 0;
+  RESET_MODE_COLD_RESTART = 1;
+  RESET_MODE_SNAPSHOT_RESTORE = 2;
+  RESET_MODE_NONE = 3;
+}
+
+// Strongly typed IEC 61131-3 scalar value transferred over gRPC.
+message PlcValue {
+  oneof value {
+    bool bool_val = 1;       // BOOL
+    int64 int_val = 2;       // SINT, INT, DINT, LINT
+    uint64 uint_val = 3;     // USINT, UINT, UDINT, ULINT, BYTE, WORD, DWORD, LWORD
+    double float_val = 4;    // REAL, LREAL
+    int64 duration_ns = 5;   // TIME, LTIME (nanoseconds)
+    string string_val = 6;   // STRING, WSTRING, CHAR, WCHAR
+    bytes raw_bytes = 7;     // Opaque / raw fallback
+  }
+  // Optional IEC type hint (e.g. "BOOL", "INT", "DINT", "REAL", "LREAL", "TIME", "WORD").
+  string iec_type_hint = 15;
+}
+
+message TagWrite {
+  string path = 1;
+  PlcValue value = 2;
+}
+
+message TagRead {
+  string path = 1;
+  PlcValue value = 2;
+  string error = 3;
+}
+
+message TagDescriptor {
+  string path = 1;
+  string data_type = 2;
+  string area = 3;
+}
+
+// ============================================================================
+// ArtifactService — Content-addressed VSMC (.vsmc.zip) transfer & cache
+// ============================================================================
+
+service ArtifactService {
+  rpc HasArtifact(HasArtifactRequest) returns (HasArtifactResponse);
+  rpc UploadArtifact(stream UploadArtifactChunk) returns (UploadArtifactResponse);
+}
+
+message HasArtifactRequest {
+  string sha256 = 1;
+}
+
+message HasArtifactResponse {
+  bool exists = 1;
+  int64 size_bytes = 2;
+}
+
+message UploadArtifactChunk {
+  string sha256 = 1;
+  string filename = 2;
+  bytes data = 3;
+}
+
+message UploadArtifactResponse {
+  string sha256 = 1;
+  int64 size_bytes = 2;
+}
+
+// ============================================================================
+// SessionService — Virtual PLC instance pool & lease management
+// ============================================================================
+
+service SessionService {
+  rpc GetAgentInfo(GetAgentInfoRequest) returns (GetAgentInfoResponse);
+  rpc CreateSession(CreateSessionRequest) returns (CreateSessionResponse);
+  rpc ResetSession(ResetSessionRequest) returns (ResetSessionResponse);
+  rpc DestroySession(DestroySessionRequest) returns (DestroySessionResponse);
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+}
+
+message GetAgentInfoRequest {}
+
+message GetAgentInfoResponse {
+  string agent_version = 1;
+  string driver_name = 2;
+  string plcsim_api_version = 3;
+  string os_description = 4;
+  int32 max_instances = 5;
+  int32 active_sessions = 6;
+  bool is_elevated = 7;
+  repeated string warnings = 8;
+}
+
+message CreateSessionRequest {
+  // SHA-256 of an uploaded VSMC zip archive (mutually exclusive with attach_existing_instance).
+  string vsmc_sha256 = 1;
+  CpuType cpu_type = 2;
+  repeated string db_filters = 3;
+  bool include_non_hmi_tags = 4;
+  int32 lease_ttl_seconds = 5;
+  string instance_name_hint = 6;
+  // Optional: attach to an already-registered PLCSIM Advanced instance for local debugging.
+  string attach_existing_instance = 7;
+}
+
+message CreateSessionResponse {
+  string session_id = 1;
+  string instance_name = 2;
+  OperatingState state = 3;
+  int32 tag_count = 4;
+}
+
+message ResetSessionRequest {
+  string session_id = 1;
+  ResetMode mode = 2;
+}
+
+message ResetSessionResponse {
+  OperatingState state = 1;
+  int64 plc_time_ns = 2;
+  int64 cycle_count = 3;
+}
+
+message DestroySessionRequest {
+  string session_id = 1;
+}
+
+message DestroySessionResponse {}
+
+message HeartbeatRequest {
+  string session_id = 1;
+  int32 extend_ttl_seconds = 2;
+}
+
+message HeartbeatResponse {
+  int64 expires_at_unix_ms = 1;
+}
+
+message ListSessionsRequest {}
+
+message SessionSummary {
+  string session_id = 1;
+  string instance_name = 2;
+  CpuType cpu_type = 3;
+  OperatingState state = 4;
+  int64 created_at_unix_ms = 5;
+  int64 expires_at_unix_ms = 6;
+}
+
+message ListSessionsResponse {
+  repeated SessionSummary sessions = 1;
+}
+
+// ============================================================================
+// SimulationService — Deterministic stepping & symbolic tag I/O
+// ============================================================================
+
+service SimulationService {
+  rpc SyncTags(SyncTagsRequest) returns (SyncTagsResponse);
+  rpc ReadTags(ReadTagsRequest) returns (ReadTagsResponse);
+  rpc WriteTags(WriteTagsRequest) returns (WriteTagsResponse);
+  rpc StepCycles(StepCyclesRequest) returns (StepResult);
+  rpc AdvanceTime(AdvanceTimeRequest) returns (StepResult);
+  // Batched write -> advance -> read to minimize LAN round-trip latency.
+  rpc ExecuteStep(ExecuteStepRequest) returns (ExecuteStepResponse);
+}
+
+message SyncTagsRequest {
+  string session_id = 1;
+  repeated string db_filters = 2;
+  bool include_non_hmi_tags = 3;
+  bool return_descriptors = 4;
+}
+
+message SyncTagsResponse {
+  int32 tag_count = 1;
+  repeated TagDescriptor tags = 2;
+}
+
+message ReadTagsRequest {
+  string session_id = 1;
+  repeated string paths = 2;
+}
+
+message ReadTagsResponse {
+  repeated TagRead values = 1;
+  int64 plc_time_ns = 2;
+  int64 cycle_count = 3;
+}
+
+message WriteTagsRequest {
+  string session_id = 1;
+  repeated TagWrite writes = 2;
+}
+
+message WriteTagsResponse {}
+
+message StepCyclesRequest {
+  string session_id = 1;
+  int32 cycles = 2;
+}
+
+message AdvanceTimeRequest {
+  string session_id = 1;
+  int64 duration_ns = 2;
+  double scale_factor = 3;
+}
+
+message StepResult {
+  int64 plc_time_ns = 1;
+  int64 cycle_count = 2;
+  OperatingState state = 3;
+}
+
+message ExecuteStepRequest {
+  string session_id = 1;
+  repeated TagWrite writes = 2;
+  oneof advance {
+    int32 cycles = 3;
+    int64 duration_ns = 4;
+  }
+  double scale_factor = 5;
+  repeated string read_paths = 6;
+}
+
+message ExecuteStepResponse {
+  repeated TagRead values = 1;
+  int64 plc_time_ns = 2;
+  int64 cycle_count = 3;
+  OperatingState state = 4;
+}

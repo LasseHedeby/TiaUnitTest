@@ -1,0 +1,66 @@
+FUNCTION "ScaleLinear" : Real
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+  VAR_INPUT
+    rawValue : Real;
+    inMinimum : Real := 0.0;
+    inMaximum : Real := 27648.0;
+    outMinimum : Real := 0.0;
+    outMaximum : Real := 100.0;
+    clampOutput : Bool := TRUE;
+  END_VAR
+
+  VAR_OUTPUT
+    error : Bool;
+  END_VAR
+
+  VAR_TEMP
+    tempSpanIn : Real;
+    tempScaled : Real;
+  END_VAR
+
+  VAR CONSTANT
+    EPSILON : Real := 1.0e-6;
+  END_VAR
+
+BEGIN
+  REGION Description header
+    //=========================================================================
+    // TiaUnitTest Example Pure Function
+    //-------------------------------------------------------------------------
+    // Library:        TiaUnitTest Examples
+    // Tested with:    S7-1500 / S7-1200 G2 (PLCSIM Advanced V8.0+)
+    // Functionality:  Linearly scales an analog input with optional clamping.
+    //-------------------------------------------------------------------------
+    // Change log table:
+    // Version  Date        Expert in charge  Changes applied
+    // 01.00.00 2026-12-29  TiaUnitTest       Initial pure FC example
+    //=========================================================================
+  END_REGION
+
+  REGION Validate preconditions
+    #error := FALSE;
+    #tempSpanIn := #inMaximum - #inMinimum;
+
+    IF (ABS(#tempSpanIn) <= #EPSILON) THEN
+      #error := TRUE;
+      #ScaleLinear := #outMinimum;
+      RETURN;
+    END_IF;
+  END_REGION
+
+  REGION Compute linear scaling
+    #tempScaled := #outMinimum
+      + ((#rawValue - #inMinimum) / #tempSpanIn) * (#outMaximum - #outMinimum);
+
+    IF #clampOutput THEN
+      IF (#tempScaled < #outMinimum) THEN
+        #tempScaled := #outMinimum;
+      ELSIF (#tempScaled > #outMaximum) THEN
+        #tempScaled := #outMaximum;
+      END_IF;
+    END_IF;
+
+    #ScaleLinear := #tempScaled;
+  END_REGION
+END_FUNCTION

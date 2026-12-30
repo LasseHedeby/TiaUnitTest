@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Platforms>AnyCPU;x64</Platforms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Grpc.AspNetCore" Version="2.66.0" />
+    <Protobuf Include="..\..\..\proto\tiaut\v1\sim_agent.proto"
+              ProtoRoot="..\..\..\proto"
+              GrpcServices="Server" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TiaUt.Agent.Core\TiaUt.Agent.Core.csproj" />
+    <ProjectReference Include="..\TiaUt.Agent.Driver.Mock\TiaUt.Agent.Driver.Mock.csproj" />
+    <ProjectReference Include="..\TiaUt.Agent.Driver.PlcSimAdv\TiaUt.Agent.Driver.PlcSimAdv.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tiaut"
+version = "0.1.0"
+description = "Cross-platform open-source unit testing framework for Siemens SIMATIC S7-1500 & S7-1200 G2 PLCs using PLCSIM Advanced"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+  { name = "TiaUnitTest Contributors" }
+]
+keywords = ["siemens", "simatic", "plc", "plcsim-advanced", "s7-1500", "s7-1200-g2", "unit-testing", "tia-portal"]
+dependencies = [
+  "grpcio>=1.68.0",
+  "protobuf>=5.29.0",
+  "pydantic>=2.10.0",
+  "pyyaml>=6.0.2",
+  "typer>=0.15.0",
+  "rich>=13.9.0",
+  "pytest>=8.3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "grpcio-tools>=1.68.0",
+  "ruff>=0.9.0",
+]
+parallel = [
+  "pytest-xdist>=3.6.0",
+]
+
+[project.scripts]
+tiaut = "tiaut.cli.main:app"
+tiaut-mock-agent = "tiaut.mock_agent.server:main"
+
+[project.entry-points.pytest11]
+tiaut = "tiaut.pytest_plugin.plugin"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tiaut"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = ["**/proto/**"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

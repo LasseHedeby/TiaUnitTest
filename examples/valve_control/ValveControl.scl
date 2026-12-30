@@ -1,0 +1,110 @@
+FUNCTION_BLOCK "ValveControl"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+  VAR_INPUT
+    openCmd : Bool;
+    openedFeedback : Bool;
+    resetCmd : Bool;
+    timeoutMs : DInt := 5000;
+  END_VAR
+
+  VAR_OUTPUT
+    valveOutput : Bool;
+    faultActive : Bool;
+    position : Real;
+    cycleCounter : DInt;
+  END_VAR
+
+  VAR
+    statFaultLatched : Bool;
+    statPosition : Real;
+    statCycleCounter : DInt;
+    instTimeoutTimer {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+  END_VAR
+
+  VAR_TEMP
+    tempValveOutput : Bool;
+    tempTimerInput : Bool;
+    tempTimeout : Time;
+  END_VAR
+
+  VAR CONSTANT
+    POSITION_CLOSED : Real := 0.0;
+    POSITION_STEP_PER_SCAN : Real := 1.0;
+    POSITION_MOVING_MAX : Real := 99.0;
+    POSITION_OPENED : Real := 100.0;
+    MIN_TIMEOUT_MS : DInt := 100;
+  END_VAR
+
+BEGIN
+  REGION Description header
+    //=========================================================================
+    // TiaUnitTest Example Block
+    //-------------------------------------------------------------------------
+    // Library:        TiaUnitTest Examples
+    // Tested with:    S7-1500 / S7-1200 G2 (PLCSIM Advanced V8.0+)
+    // Functionality:  Controls a binary valve with feedback timeout monitoring.
+    //-------------------------------------------------------------------------
+    // Change log table:
+    // Version  Date        Expert in charge  Changes applied
+    // 01.00.00 2026-12-26  TiaUnitTest       Initial example implementation
+    //=========================================================================
+  END_REGION
+
+  REGION Initialize temporaries
+    #tempValveOutput := FALSE;
+    #tempTimerInput := FALSE;
+    IF (#timeoutMs >= #MIN_TIMEOUT_MS) THEN
+      #tempTimeout := DINT_TO_TIME(#timeoutMs);
+    ELSE
+      #tempTimeout := DINT_TO_TIME(#MIN_TIMEOUT_MS);
+    END_IF;
+  END_REGION
+
+  REGION Fault reset and timeout monitoring
+    #statCycleCounter := #statCycleCounter + 1;
+
+    IF #resetCmd THEN
+      #statFaultLatched := FALSE;
+    END_IF;
+
+    // Monitor missing open feedback while valve is commanded open
+    #tempTimerInput := #openCmd
+      AND (NOT #openedFeedback)
+      AND (NOT #statFaultLatched);
+
+    // Unconditional timer call every scan (CC015)
+    #instTimeoutTimer(
+      IN := #tempTimerInput,
+      PT := #tempTimeout
+    );
+
+    IF #instTimeoutTimer.Q THEN
+      #statFaultLatched := TRUE;
+    END_IF;
+  END_REGION
+
+  REGION Actuator command and position tracking
+    #tempValveOutput := #openCmd AND (NOT #statFaultLatched);
+
+    IF #openedFeedback THEN
+      #statPosition := #POSITION_OPENED;
+    ELSIF #tempValveOutput THEN
+      IF ((#statPosition + #POSITION_STEP_PER_SCAN) <= #POSITION_MOVING_MAX) THEN
+        #statPosition := #statPosition + #POSITION_STEP_PER_SCAN;
+      ELSE
+        #statPosition := #POSITION_MOVING_MAX;
+      END_IF;
+    ELSE
+      #statPosition := #POSITION_CLOSED;
+    END_IF;
+  END_REGION
+
+  REGION Write outputs
+    // Write each VAR_OUTPUT once per scan (PLC-DA008 / CC016)
+    #valveOutput := #tempValveOutput;
+    #faultActive := #statFaultLatched;
+    #position := #statPosition;
+    #cycleCounter := #statCycleCounter;
+  END_REGION
+END_FUNCTION_BLOCK
