@@ -3,7 +3,7 @@
     Generates a SAN-enabled self-signed TLS certificate pair (.pfx for Windows Agent, .pem for Linux clients).
 
 .EXAMPLE
-    .\scripts\gen_tls_cert.ps1 -DnsName "win11-tia21.home" -IpAddress "192.168.1.50" -PfxPassword "change-me"
+    .\scripts\gen_tls_cert.ps1 -DnsName "plcsim-agent.example.local" -IpAddress "192.0.2.50" -PfxPassword "<pfx-password>"
 #>
 [CmdletBinding()]
 param(

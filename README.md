@@ -121,22 +121,22 @@ Download `TiaUt.Agent.Host-win-x64.zip` from [GitHub Releases](https://github.co
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\scripts\publish_agent_win.ps1 -CreateZip
-.\scripts\gen_tls_cert.ps1 -DnsName "win11-tia21.home" -PfxPassword "change-me"
+.\scripts\gen_tls_cert.ps1 -DnsName "plcsim-agent.example.local" -PfxPassword "<pfx-password>"
 
 # Run in the same Windows user session as PLCSIM Advanced Runtime Manager:
 .\dist\win-x64\TiaUt.Agent.Host.exe `
   --listen 0.0.0.0:50051 `
   --driver plcsim `
-  --auth-token "replace-with-strong-secret" `
+  --auth-token "<strong-auth-token>" `
   --tls-pfx ".\certs\agent.pfx" `
-  --tls-pfx-password "change-me"
+  --tls-pfx-password "<pfx-password>"
 ```
 
 Then verify and run tests remotely from Linux over TLS:
 
 ```bash
-export TIAUT_AGENT="win11-tia21.home:50051"
-export TIAUT_AUTH_TOKEN="replace-with-strong-secret"
+export TIAUT_AGENT="plcsim-agent.example.local:50051"
+export TIAUT_AUTH_TOKEN="<strong-auth-token>"
 export TIAUT_TLS_CA="./certs/agent-ca.pem"
 
 # 1. Verify connectivity & build a VSMC headlessly from raw .scl files via TIA Portal V21 Openness

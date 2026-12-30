@@ -30,7 +30,7 @@ What this produces:
 
 ## 2. Generate a TLS Certificate (SAN-Enabled)
 
-Because `grpcio` validates the server certificate's **Subject Alternative Name (SAN)** against the hostname or IP you pass in `--agent <host>:50051`, include your Windows hostname (e.g. `win11-tia21.home`) and/or IP address in the SAN.
+Because `grpcio` validates the server certificate's **Subject Alternative Name (SAN)** against the hostname or IP you pass in `--agent <host>:50051`, include your Windows hostname (e.g. `plcsim-agent.example.local`) and/or IP address in the SAN.
 
 ### Option A — One-Command PowerShell Helper on Windows (No OpenSSL Needed)
 
@@ -38,9 +38,9 @@ Because `grpcio` validates the server certificate's **Subject Alternative Name (
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 .\scripts\gen_tls_cert.ps1 `
-  -DnsName "win11-tia21.home" `
-  -IpAddress "192.168.1.50" `
-  -PfxPassword "change-me-pfx-pass"
+  -DnsName "plcsim-agent.example.local" `
+  -IpAddress "192.0.2.50" `
+  -PfxPassword "<pfx-password>"
 ```
 
 This creates:
@@ -55,14 +55,14 @@ This creates:
 mkdir -p certs
 openssl req -x509 -newkey rsa:2048 -nodes -days 730 \
   -keyout certs/agent.key -out certs/agent-ca.pem \
-  -subj "/CN=win11-tia21.home" \
-  -addext "subjectAltName=DNS:win11-tia21.home,DNS:localhost,IP:192.168.1.50,IP:127.0.0.1"
+  -subj "/CN=plcsim-agent.example.local" \
+  -addext "subjectAltName=DNS:plcsim-agent.example.local,DNS:localhost,IP:192.0.2.50,IP:127.0.0.1"
 
 openssl pkcs12 -export \
   -out certs/agent.pfx \
   -inkey certs/agent.key \
   -in certs/agent-ca.pem \
-  -passout pass:change-me-pfx-pass
+  -passout pass:<pfx-password>
 ```
 
 Copy `certs/agent.pfx` to Windows and keep `certs/agent-ca.pem` on Ubuntu (never commit `.pfx` or `.key` files to Git).
@@ -81,13 +81,13 @@ New-NetFirewallRule -DisplayName "TiaUnitTest Agent (gRPC 50051)" `
 Start the standalone executable in the **same Windows user session and elevation level** as PLCSIM Advanced V8.0:
 
 ```powershell
-$env:TIAUT_AUTH_TOKEN = "replace-with-strong-secret"
+$env:TIAUT_AUTH_TOKEN = "<strong-auth-token>"
 
 .\dist\win-x64\TiaUt.Agent.Host.exe `
   --listen 0.0.0.0:50051 `
   --driver plcsim `
   --tls-pfx ".\certs\agent.pfx" `
-  --tls-pfx-password "change-me-pfx-pass"
+  --tls-pfx-password "<pfx-password>"
 ```
 
 ---
@@ -97,8 +97,8 @@ $env:TIAUT_AUTH_TOKEN = "replace-with-strong-secret"
 Copy `agent-ca.pem` to `./certs/agent-ca.pem` and pass `--tls-ca` (or export `TIAUT_TLS_CA`):
 
 ```bash
-export TIAUT_AGENT="win11-tia21.home:50051"
-export TIAUT_AUTH_TOKEN="replace-with-strong-secret"
+export TIAUT_AGENT="plcsim-agent.example.local:50051"
+export TIAUT_AUTH_TOKEN="<strong-auth-token>"
 export TIAUT_TLS_CA="./certs/agent-ca.pem"
 
 # Verify TLS + Bearer auth + PLCSIM Advanced V8.0 API detection

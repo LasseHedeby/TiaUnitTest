@@ -167,7 +167,7 @@ internal sealed class OpennessAssemblyLoader
                     if (!string.IsNullOrEmpty(path))
                     {
                         var dir = File.Exists(path) ? Path.GetDirectoryName(path) : path;
-                        if (!string.IsNullOrEmpty(dir) && HasOpennessDll(dir))
+                        if (dir is not null && dir.Length > 0 && HasOpennessDll(dir))
                         {
                             return dir;
                         }

@@ -40,9 +40,9 @@ Phase 3 lets you compile standalone `.scl` / `.db` / `.udt` files (or an existin
 .\dist\win-x64\TiaUt.Agent.Host.exe `
   --listen 0.0.0.0:50051 `
   --driver plcsim `
-  --auth-token "dev-secret" `
+  --auth-token "<strong-auth-token>" `
   --tls-pfx ".\certs\agent.pfx" `
-  --tls-pfx-password "change-me" `
+  --tls-pfx-password "<pfx-password>" `
   --enable-openness `
   --template-dir "C:\TiaUnitTest\templates" `
   --plcsim-interface tcpip `
@@ -54,8 +54,8 @@ Phase 3 lets you compile standalone `.scl` / `.db` / `.udt` files (or an existin
 ## 3. Build & Test Remotely from Ubuntu Linux
 
 ```bash
-export TIAUT_AGENT="win11-tia21.home:50051"
-export TIAUT_AUTH_TOKEN="dev-secret"
+export TIAUT_AGENT="plcsim-agent.example.local:50051"
+export TIAUT_AUTH_TOKEN="<strong-auth-token>"
 export TIAUT_TLS_CA="./certs/agent-ca.pem"
 
 # 1. Verify Openness is enabled and inspect whitelisted templates

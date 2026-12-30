@@ -83,7 +83,7 @@ From the repository root (either prefix commands with `uv --project python run`,
 source python/.venv/bin/activate
 
 # Optional: configure once for the current shell
-export TIAUT_AGENT="win11-tia21.home:50051"
+export TIAUT_AGENT="plcsim-agent.example.local:50051"
 export TIAUT_AUTH_TOKEN="<secret-token>"
 export TIAUT_TLS_CA="./certs/agent-ca.pem"   # omit if running plaintext on a trusted LAN
 

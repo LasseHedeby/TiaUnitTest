@@ -302,16 +302,6 @@ internal static class Program
         var config = GetProp(dlProvider, "Configuration")
             ?? throw new InvalidOperationException("DownloadProvider.Configuration is null.");
 
-        // Log V21 DownloadProvider & ConnectionConfiguration capabilities for diagnostics.
-        var dlSigs = dlProvider.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .Where(m => m.Name == "Download")
-            .Select(m => $"Download({string.Join(", ", m.GetParameters().Select(p => $"{p.ParameterType.Name} {p.Name}"))})");
-        var cfgEvents = config.GetType().GetEvents(BindingFlags.Public | BindingFlags.Instance)
-            .Select(e => $"{e.Name}:{e.EventHandlerType?.Name}");
-        var cfgProps = config.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Select(p => $"{p.PropertyType.Name} {p.Name}");
-        Emit("DOWNLOADING", $"Openness DownloadProvider overloads=[{string.Join("; ", dlSigs)}], ConfigProps=[{string.Join(", ", cfgProps)}], ConfigEvents=[{string.Join(", ", cfgEvents)}]");
-
         // Subscribe to ConnectionConfiguration.OnlineLegitimation (Secure PG/PC TLS certificate trust & legitimation)
         // or any similar security callback event if exposed by this TIA Portal version.
         var subscribedEvents = new List<(EventInfo Ev, Delegate Handler)>();
