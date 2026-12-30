@@ -162,15 +162,22 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
             yield break;
         }
 
-        TemplateDescriptor template;
+        TemplateDescriptor? template = null;
+        string? resolveError = null;
         try
         {
             template = _templates.Resolve(request.TemplateId);
         }
         catch (Exception ex)
         {
+            resolveError = ex.Message;
+        }
+
+        if (template is null)
+        {
+            var err = resolveError ?? $"Template '{request.TemplateId}' could not be resolved.";
             yield return new BuildProgressEvent(
-                "FAILED", ex.Message, [new BuildDiagnosticItem("ERROR", "", ex.Message)], Success: false);
+                "FAILED", err, [new BuildDiagnosticItem("ERROR", "", err)], Success: false);
             yield break;
         }
 
