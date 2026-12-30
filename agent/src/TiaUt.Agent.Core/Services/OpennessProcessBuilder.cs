@@ -274,45 +274,88 @@ public sealed class OpennessProcessBuilder : IPlcBuilder
                 using var proc = Process.Start(psi)
                     ?? throw new InvalidOperationException($"Failed to launch '{_workerExecutable}'.");
 
-                var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-
-                while (true)
+                // Drain stderr asynchronously via event so inherited pipe handles in Siemens child
+                // processes (e.g., Siemens.Automation.Portal.exe) can never cause ReadToEndAsync to hang.
+                var stderrBuffer = new System.Text.StringBuilder();
+                proc.ErrorDataReceived += (_, e) =>
                 {
-                    var line = await proc.StandardOutput.ReadLineAsync(ct);
-                    if (line is null)
+                    if (!string.IsNullOrEmpty(e.Data))
                     {
-                        break;
-                    }
-                    if (string.IsNullOrWhiteSpace(line))
-                    {
-                        continue;
-                    }
-
-                    var ev = TryParseWorkerEvent(line);
-                    if (ev is not null)
-                    {
-                        allDiagnostics.AddRange(ev.Diagnostics);
-                        if (ev.Phase == "FAILED")
+                        lock (stderrBuffer)
                         {
-                            failureMessage = ev.Message;
-                            workerEmittedFailure = true;
+                            stderrBuffer.AppendLine(e.Data);
                         }
-                        yield return ev;
                     }
-                    else
+                };
+                proc.BeginErrorReadLine();
+
+                var workerSignaledDone = false;
+                try
+                {
+                    while (true)
                     {
-                        _logger.LogInformation("[OpennessWorker] {Line}", line);
+                        var line = await proc.StandardOutput.ReadLineAsync(ct);
+                        if (line is null)
+                        {
+                            break;
+                        }
+                        if (string.IsNullOrWhiteSpace(line))
+                        {
+                            continue;
+                        }
+
+                        var ev = TryParseWorkerEvent(line);
+                        if (ev is not null)
+                        {
+                            allDiagnostics.AddRange(ev.Diagnostics);
+                            if (ev.Phase == "WORKER_DONE")
+                            {
+                                workerSignaledDone = true;
+                                break;
+                            }
+                            if (ev.Phase == "FAILED")
+                            {
+                                failureMessage = ev.Message;
+                                workerEmittedFailure = true;
+                                yield return ev;
+                                break;
+                            }
+                            yield return ev;
+                        }
+                        else
+                        {
+                            _logger.LogInformation("[OpennessWorker] {Line}", line);
+                        }
+                    }
+                }
+                finally
+                {
+                    if (!proc.HasExited)
+                    {
+                        try
+                        {
+                            using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                            await proc.WaitForExitAsync(exitCts.Token);
+                        }
+                        catch
+                        {
+                            try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                        }
                     }
                 }
 
-                await proc.WaitForExitAsync(ct);
-                var stderr = await stderrTask;
-                workerSucceeded = proc.ExitCode == 0 && failureMessage is null;
+                string stderr;
+                lock (stderrBuffer)
+                {
+                    stderr = stderrBuffer.ToString();
+                }
+                workerSucceeded = (workerSignaledDone || (proc.HasExited && proc.ExitCode == 0)) && failureMessage is null;
 
                 if (!workerSucceeded && failureMessage is null)
                 {
+                    var code = proc.HasExited ? proc.ExitCode : -1;
                     failureMessage = string.IsNullOrWhiteSpace(stderr)
-                        ? $"TiaUt.Builder.Openness exited with code {proc.ExitCode}."
+                        ? $"TiaUt.Builder.Openness exited with code {code}."
                         : stderr.Trim();
                 }
             } // DisposeAsync powers off PLCSIM Advanced V8.0 and flushes the Virtual SIMATIC Memory Card!

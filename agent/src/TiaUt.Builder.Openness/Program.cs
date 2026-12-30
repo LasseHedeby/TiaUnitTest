@@ -49,10 +49,21 @@ internal static class Program
             Emit("OPENING_TIA", $"Loaded Openness {api.DetectedVersion} from {api.ApiDirectory}; starting TIA Portal ({modeName})...");
             var tiaMode = Enum.Parse(tiaModeEnum, modeName);
 
-            using var tiaPortal = (IDisposable)(Activator.CreateInstance(tiaPortalType, tiaMode)
+            var tiaPortal = (IDisposable)(Activator.CreateInstance(tiaPortalType, tiaMode)
                 ?? throw new InvalidOperationException("Failed to start TiaPortal instance."));
+            int? tiaProcessId = null;
+            try
+            {
+                var curProc = tiaPortal.GetType().GetMethod("GetCurrentProcess", Type.EmptyTypes)?.Invoke(tiaPortal, null);
+                if (GetProp(curProc!, "Id") is int pid)
+                {
+                    tiaProcessId = pid;
+                }
+            }
+            catch { /* optional */ }
 
             object? project = null;
+            var exitCode = 1;
             try
             {
                 var projects = GetProp(tiaPortal, "Projects")!;
@@ -93,22 +104,48 @@ internal static class Program
                     return 1;
                 }
 
-                return 0;
+                exitCode = 0;
             }
             finally
             {
-                if (project is not null)
+                // Close project & TIA Portal with a bounded timeout so Siemens background helpers
+                // or save-prompts can never stall VSMC flushing & packing.
+                var closeTask = Task.Run(() =>
                 {
-                    try { project.GetType().GetMethod("Close", Type.EmptyTypes)?.Invoke(project, null); }
-                    catch { /* ignore close errors */ }
+                    if (project is not null)
+                    {
+                        try { project.GetType().GetMethod("Close", Type.EmptyTypes)?.Invoke(project, null); }
+                        catch { /* ignore close errors */ }
+                    }
+                    try { tiaPortal.Dispose(); }
+                    catch { /* ignore dispose errors */ }
+                });
+                if (!closeTask.Wait(TimeSpan.FromSeconds(10)) && tiaProcessId.HasValue)
+                {
+                    try { System.Diagnostics.Process.GetProcessById(tiaProcessId.Value).Kill(); }
+                    catch { /* ignore */ }
                 }
             }
+
+            if (exitCode == 0)
+            {
+                Emit("WORKER_DONE", "TIA Portal Openness download complete.");
+            }
+            // Force immediate exit so no lingering Openness remoting thread keeps the worker alive.
+            Environment.Exit(exitCode);
+            return exitCode;
         }
         catch (Exception ex)
         {
             var root = Unwrap(ex);
             var fullChain = FormatExceptionChain(root);
-            Emit("FAILED", root.Message, [new DiagEntry { severity = "ERROR", block = "", message = fullChain }]);
+            var msg = root.Message;
+            if (msg.IndexOf("fail-safe", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                msg += " (Hint: Siemens TIA Portal Openness prohibits downloading fail-safe F-CPU data. Use a standard non-F S7-1500/S7-1200 G2 CPU in your unit-test template project, or disable F-capability.)";
+            }
+            Emit("FAILED", msg, [new DiagEntry { severity = "ERROR", block = "", message = fullChain }]);
+            Environment.Exit(1);
             return 1;
         }
     }
@@ -341,22 +378,6 @@ internal static class Program
             }
             Emit("DOWNLOADING", $"TargetInterfaces on '{pcName}': [{string.Join(", ", targetInterfaces.Select(t => $"{GetProp(t, "Name")} ({t.GetType().Name})"))}]");
             var targetConfig = targetInterfaces[0];
-
-            // Explicitly apply connection configuration and log the outcome.
-            var applyMethod = config.GetType().GetMethods()
-                .FirstOrDefault(m => m.Name == "ApplyConfiguration" && m.GetParameters().Length == 1);
-            if (applyMethod is not null)
-            {
-                try
-                {
-                    var applied = applyMethod.Invoke(config, [targetConfig]);
-                    Emit("DOWNLOADING", $"ConnectionConfiguration.ApplyConfiguration({GetProp(targetConfig, "Name")}) -> {applied}");
-                }
-                catch (Exception ex)
-                {
-                    Emit("DOWNLOADING", $"ConnectionConfiguration.ApplyConfiguration warning: {Unwrap(ex).Message}");
-                }
-            }
 
             var dlOptionsType = api.RequireType("Siemens.Engineering.Download.DownloadOptions");
             var hwVal = Convert.ToInt32(Enum.Parse(dlOptionsType, "Hardware"));
