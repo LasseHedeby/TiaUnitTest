@@ -144,6 +144,7 @@ pytest examples/valve_control/test_valve_pytest.py --tiaut-reset cold_restart -v
 
 * [examples/HOW_TO_EXPORT_VSMC.md](examples/HOW_TO_EXPORT_VSMC.md) — Step-by-step guide to capturing a `.vsmc.zip` from PLCSIM Advanced V8.0 and importing `tiaut gen-harness` sources into TIA Portal.
 * [docs/TLS_AND_PACKAGING.md](docs/TLS_AND_PACKAGING.md) — Building the single-file Windows `TiaUt.Agent.Host.exe`, generating SAN TLS certificates, Windows Firewall setup, and interactive CI logon notes.
+* [docs/OPENNESS_BUILD.md](docs/OPENNESS_BUILD.md) — Automated headless TIA Portal V20/V21 Openness build, PLCSIM Advanced V8.0 download, and cached VSMC snapshots (`tiaut build`).
 
 ---
 

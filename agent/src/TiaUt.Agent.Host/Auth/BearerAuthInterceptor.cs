@@ -33,6 +33,16 @@ public sealed class BearerAuthInterceptor : Interceptor
         return continuation(requestStream, context);
     }
 
+    public override Task ServerStreamingServerHandler<TRequest, TResponse>(
+        TRequest request,
+        IServerStreamWriter<TResponse> responseStream,
+        ServerCallContext context,
+        ServerStreamingServerMethod<TRequest, TResponse> continuation)
+    {
+        ValidateAuth(context);
+        return continuation(request, responseStream, context);
+    }
+
     private void ValidateAuth(ServerCallContext context)
     {
         if (_expectedToken is null)

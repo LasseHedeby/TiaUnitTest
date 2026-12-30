@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import socket
@@ -128,6 +129,7 @@ class AgentClient:
         self._artifacts = pb_grpc.ArtifactServiceStub(self._channel)
         self._sessions = pb_grpc.SessionServiceStub(self._channel)
         self._sim = pb_grpc.SimulationServiceStub(self._channel)
+        self._build = pb_grpc.BuildServiceStub(self._channel)
 
     def __enter__(self) -> AgentClient:
         return self
@@ -250,6 +252,97 @@ class AgentClient:
             metadata=self._metadata,
             timeout=self._timeout_s,
         )
+
+    def download_artifact(self, sha256: str, destination: Path) -> Path:
+        """Stream a cached .vsmc.zip artifact from the Agent to a local file."""
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        stream = self._artifacts.DownloadArtifact(
+            pb.DownloadArtifactRequest(sha256=sha256),
+            metadata=self._metadata,
+            timeout=max(self._timeout_s, 180.0),
+        )
+        with destination.open("wb") as fh:
+            for chunk in stream:
+                if chunk.data:
+                    fh.write(chunk.data)
+        return destination
+
+    def list_templates(self) -> pb.ListTemplatesResponse:
+        return self._build.ListTemplates(
+            pb.ListTemplatesRequest(),
+            metadata=self._metadata,
+            timeout=self._timeout_s,
+        )
+
+    def check_build_cache(self, build_key: str) -> pb.CheckBuildCacheResponse:
+        return self._build.CheckBuildCache(
+            pb.CheckBuildCacheRequest(build_key=build_key),
+            metadata=self._metadata,
+            timeout=self._timeout_s,
+        )
+
+    def build_vsmc(
+        self,
+        *,
+        template_id: str,
+        sources: Iterable[tuple[str, bytes, int]] = (),
+        cpu_type: CpuType | str = CpuType.S7_1500,
+        plc_name: str = "",
+        force_rebuild: bool = False,
+        on_event: Callable[[pb.BuildEvent], None] | None = None,
+    ) -> pb.BuildEvent:
+        """Trigger a remote TIA Portal Openness build & VSMC snapshot and stream progress events."""
+        cpu = cpu_type if isinstance(cpu_type, CpuType) else CpuType(cpu_type)
+        source_list = list(sources)
+        build_key = compute_build_key(
+            cpu_type=cpu.value,
+            template_id=template_id,
+            plc_name=plc_name,
+            sources=source_list,
+        )
+
+        req = pb.BuildVsmcRequest(
+            build_key=build_key,
+            cpu_type=cpu.to_proto(),
+            template_id=template_id,
+            plc_name=plc_name,
+            sources=[
+                pb.BuildSourceFile(filename=name, content=data, import_order=order)
+                for name, data, order in source_list
+            ],
+            force_rebuild=force_rebuild,
+        )
+
+        last_event: pb.BuildEvent | None = None
+        stream = self._build.BuildVsmc(
+            req,
+            metadata=self._metadata,
+            timeout=max(self._timeout_s, 600.0),
+        )
+        for ev in stream:
+            last_event = ev
+            if on_event is not None:
+                on_event(ev)
+
+        if last_event is None:
+            raise TiaUtError("BuildVsmc stream ended without emitting any BuildEvent.")
+        return last_event
+
+
+def compute_build_key(
+    *,
+    cpu_type: str,
+    template_id: str,
+    plc_name: str,
+    sources: Iterable[tuple[str, bytes, int]],
+) -> str:
+    """Compute a deterministic SHA-256 cache key for a remote TIA Openness build."""
+    h = hashlib.sha256()
+    h.update(f"cpu={cpu_type}\ntemplate={template_id}\nplc={plc_name}\n".encode())
+    for name, data, order in sorted(sources, key=lambda x: (x[2], x[0].lower())):
+        h.update(f"file={name}:{order}:{len(data)}\n".encode())
+        h.update(data)
+    return h.hexdigest()
 
 
 class PlcSession:

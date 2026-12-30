@@ -60,6 +60,33 @@ public sealed class ArtifactGrpcService : ArtifactService.ArtifactServiceBase
         }
     }
 
+    public override async Task DownloadArtifact(
+        DownloadArtifactRequest request,
+        IServerStreamWriter<DownloadArtifactChunk> responseStream,
+        ServerCallContext context)
+    {
+        try
+        {
+            await using var fs = _store.OpenArtifactReadStream(request.Sha256);
+            var buffer = new byte[256 * 1024];
+            int read;
+            while ((read = await fs.ReadAsync(buffer, context.CancellationToken)) > 0)
+            {
+                await responseStream.WriteAsync(
+                    new DownloadArtifactChunk { Data = ByteString.CopyFrom(buffer, 0, read) },
+                    context.CancellationToken);
+            }
+        }
+        catch (FileNotFoundException ex)
+        {
+            throw new RpcException(new Status(StatusCode.NotFound, ex.Message));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
+        }
+    }
+
     private static async IAsyncEnumerable<ReadOnlyMemory<byte>> ToAsyncEnumerable(IEnumerable<ReadOnlyMemory<byte>> items)
     {
         foreach (var item in items)
@@ -434,5 +461,107 @@ internal static class ProtoMapper
             PlcValue.ValueOneofCase.RawBytes => PlcScalarValue.FromBytes(pv.RawBytes.ToByteArray(), hint),
             _ => throw new ArgumentException("PlcValue has no value set.")
         };
+    }
+
+    public static BuildPhase ToBuildPhase(string phase) => phase.ToUpperInvariant() switch
+    {
+        "PREPARING" => BuildPhase.Preparing,
+        "BOOTING_PLCSIM" => BuildPhase.BootingPlcsim,
+        "OPENING_TIA" => BuildPhase.OpeningTia,
+        "IMPORTING_SOURCES" => BuildPhase.ImportingSources,
+        "COMPILING" => BuildPhase.Compiling,
+        "DOWNLOADING" => BuildPhase.Downloading,
+        "PACKING_VSMC" => BuildPhase.PackingVsmc,
+        "DONE" => BuildPhase.Done,
+        "FAILED" => BuildPhase.Failed,
+        _ => BuildPhase.Unspecified
+    };
+
+    public static DiagnosticSeverity ToDiagnosticSeverity(string sev) => sev.ToUpperInvariant() switch
+    {
+        "ERROR" => DiagnosticSeverity.Error,
+        "WARNING" => DiagnosticSeverity.Warning,
+        "INFO" => DiagnosticSeverity.Info,
+        _ => DiagnosticSeverity.Unspecified
+    };
+}
+
+public sealed class BuildGrpcService : BuildService.BuildServiceBase
+{
+    private readonly IPlcBuilder _builder;
+    private readonly BuildCacheStore _cache;
+
+    public BuildGrpcService(IPlcBuilder builder, BuildCacheStore cache)
+    {
+        _builder = builder;
+        _cache = cache;
+    }
+
+    public override Task<ListTemplatesResponse> ListTemplates(ListTemplatesRequest request, ServerCallContext context)
+    {
+        var resp = new ListTemplatesResponse { OpennessEnabled = _builder.IsEnabled };
+        foreach (var t in _builder.ListTemplates())
+        {
+            resp.Templates.Add(new TemplateInfo
+            {
+                TemplateId = t.TemplateId,
+                Filename = Path.GetFileName(t.ProjectFilePath),
+                TiaVersion = t.TiaVersion
+            });
+        }
+        return Task.FromResult(resp);
+    }
+
+    public override Task<CheckBuildCacheResponse> CheckBuildCache(CheckBuildCacheRequest request, ServerCallContext context)
+    {
+        var (hit, sha, size) = _cache.TryGet(request.BuildKey);
+        return Task.FromResult(new CheckBuildCacheResponse
+        {
+            Hit = hit,
+            VsmcSha256 = sha ?? string.Empty,
+            SizeBytes = size
+        });
+    }
+
+    public override async Task BuildVsmc(
+        BuildVsmcRequest request,
+        IServerStreamWriter<BuildEvent> responseStream,
+        ServerCallContext context)
+    {
+        var cpu = request.CpuType == CpuType.S71200G2 ? PlcCpuFamily.S7_1200_G2 : PlcCpuFamily.S7_1500;
+        var sources = request.Sources
+            .Select(s => new BuildSourceItem(s.Filename, s.Content.ToByteArray(), s.ImportOrder))
+            .ToList();
+
+        var buildReq = new PlcBuildRequest(
+            BuildKey: request.BuildKey,
+            CpuFamily: cpu,
+            TemplateId: request.TemplateId,
+            PlcName: string.IsNullOrWhiteSpace(request.PlcName) ? null : request.PlcName,
+            Sources: sources,
+            ForceRebuild: request.ForceRebuild);
+
+        await foreach (var ev in _builder.BuildAsync(buildReq, context.CancellationToken))
+        {
+            var protoEv = new BuildEvent
+            {
+                Phase = ProtoMapper.ToBuildPhase(ev.Phase),
+                Message = ev.Message,
+                VsmcSha256 = ev.VsmcSha256 ?? string.Empty,
+                VsmcSizeBytes = ev.VsmcSizeBytes,
+                CacheHit = ev.CacheHit,
+                Success = ev.Success
+            };
+            foreach (var d in ev.Diagnostics)
+            {
+                protoEv.Diagnostics.Add(new BuildDiagnostic
+                {
+                    Severity = ProtoMapper.ToDiagnosticSeverity(d.Severity),
+                    BlockName = d.BlockName,
+                    Message = d.Message
+                });
+            }
+            await responseStream.WriteAsync(protoEv, context.CancellationToken);
+        }
     }
 }

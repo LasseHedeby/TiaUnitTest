@@ -127,6 +127,7 @@ class _MockBackend:
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         self.max_instances = max_instances
         self.sessions: dict[str, _MockSessionState] = {}
+        self.build_cache: dict[str, str] = {}
         self.lock = threading.Lock()
 
     def artifact_path(self, sha256: str) -> Path:
@@ -194,6 +195,113 @@ class _ArtifactServicer(pb_grpc.ArtifactServiceServicer):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, f"Invalid VSMC zip: {exc}")
 
         return pb.UploadArtifactResponse(sha256=actual_sha, size_bytes=len(buf))
+
+    def DownloadArtifact(self, request: pb.DownloadArtifactRequest, context: grpc.ServicerContext) -> Any:
+        try:
+            path = self._b.artifact_path(request.sha256)
+        except ValueError as exc:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+        if not path.is_file():
+            context.abort(grpc.StatusCode.NOT_FOUND, f"Artifact '{request.sha256}' not found.")
+        with path.open("rb") as fh:
+            while True:
+                buf = fh.read(256 * 1024)
+                if not buf:
+                    break
+                yield pb.DownloadArtifactChunk(data=buf)
+
+
+class _BuildServicer(pb_grpc.BuildServiceServicer):
+    def __init__(self, backend: _MockBackend) -> None:
+        self._b = backend
+
+    def ListTemplates(self, request: pb.ListTemplatesRequest, context: grpc.ServicerContext) -> pb.ListTemplatesResponse:
+        return pb.ListTemplatesResponse(
+            openness_enabled=True,
+            templates=[
+                pb.TemplateInfo(template_id="mock_s7_1500", filename="mock_s7_1500.ap21", tia_version="V21"),
+                pb.TemplateInfo(template_id="mock_s7_1200_g2", filename="mock_s7_1200_g2.ap21", tia_version="V21"),
+            ],
+        )
+
+    def CheckBuildCache(self, request: pb.CheckBuildCacheRequest, context: grpc.ServicerContext) -> pb.CheckBuildCacheResponse:
+        sha = self._b.build_cache.get(request.build_key)
+        if sha:
+            path = self._b.artifact_path(sha)
+            if path.is_file():
+                return pb.CheckBuildCacheResponse(hit=True, vsmc_sha256=sha, size_bytes=path.stat().st_size)
+        return pb.CheckBuildCacheResponse(hit=False, vsmc_sha256="", size_bytes=0)
+
+    def BuildVsmc(self, request: pb.BuildVsmcRequest, context: grpc.ServicerContext) -> Any:
+        if not request.force_rebuild:
+            cached_sha = self._b.build_cache.get(request.build_key)
+            if cached_sha:
+                path = self._b.artifact_path(cached_sha)
+                if path.is_file():
+                    yield pb.BuildEvent(
+                        phase=pb.BUILD_PHASE_DONE,
+                        message=f"Build cache hit ({cached_sha[:12]}...)",
+                        vsmc_sha256=cached_sha,
+                        vsmc_size_bytes=path.stat().st_size,
+                        cache_hit=True,
+                        success=True,
+                    )
+                    return
+
+        valid_templates = {"mock_s7_1500", "mock_s7_1200_g2"}
+        if request.template_id not in valid_templates:
+            yield pb.BuildEvent(
+                phase=pb.BUILD_PHASE_FAILED,
+                message=f"Template '{request.template_id}' not found. Available: {sorted(valid_templates)}",
+                diagnostics=[pb.BuildDiagnostic(severity=pb.DIAGNOSTIC_SEVERITY_ERROR, message="Unknown template_id")],
+                success=False,
+            )
+            return
+
+        yield pb.BuildEvent(phase=pb.BUILD_PHASE_PREPARING, message=f"Copying template '{request.template_id}'...")
+        yield pb.BuildEvent(phase=pb.BUILD_PHASE_BOOTING_PLCSIM, message="Starting temporary mock PLCSIM target...")
+        yield pb.BuildEvent(phase=pb.BUILD_PHASE_OPENING_TIA, message="Opening TIA Portal Openness (mock)...")
+        yield pb.BuildEvent(
+            phase=pb.BUILD_PHASE_IMPORTING_SOURCES,
+            message=f"Importing {len(request.sources)} source file(s)...",
+        )
+        yield pb.BuildEvent(
+            phase=pb.BUILD_PHASE_COMPILING,
+            message="Compiling PLC software (mock)...",
+            diagnostics=[
+                pb.BuildDiagnostic(
+                    severity=pb.DIAGNOSTIC_SEVERITY_INFO,
+                    block_name=request.plc_name or "PLC_1",
+                    message="0 errors, 0 warnings (mock)",
+                )
+            ],
+        )
+        yield pb.BuildEvent(phase=pb.BUILD_PHASE_DOWNLOADING, message="Downloading HW+SW to PLCSIM (mock)...")
+        yield pb.BuildEvent(phase=pb.BUILD_PHASE_PACKING_VSMC, message="Packing flushed VSMC snapshot...")
+
+        # Create a deterministic .vsmc.zip in the mock artifact store
+        tmp_zip = self._b.artifacts_dir / f"mockbuild-{uuid.uuid4().hex[:8]}.zip"
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zi = zipfile.ZipInfo("SIMATIC.S7S/S7_JOB.S7S", date_time=(2026, 1, 1, 0, 0, 0))
+            zf.writestr(zi, f"MOCK_BUILT_{request.build_key}".encode())
+            for src in request.sources:
+                zi_s = zipfile.ZipInfo(f"sources/{src.filename}", date_time=(2026, 1, 1, 0, 0, 0))
+                zf.writestr(zi_s, src.content)
+
+        raw_bytes = tmp_zip.read_bytes()
+        sha = hashlib.sha256(raw_bytes).hexdigest()
+        final_path = self._b.artifact_path(sha)
+        tmp_zip.replace(final_path)
+        self._b.build_cache[request.build_key] = sha
+
+        yield pb.BuildEvent(
+            phase=pb.BUILD_PHASE_DONE,
+            message=f"Mock VSMC build complete ({sha[:12]}...)",
+            vsmc_sha256=sha,
+            vsmc_size_bytes=len(raw_bytes),
+            cache_hit=False,
+            success=True,
+        )
 
 
 class _SessionServicer(pb_grpc.SessionServiceServicer):
@@ -411,6 +519,7 @@ class InProcessMockAgent:
         pb_grpc.add_ArtifactServiceServicer_to_server(_ArtifactServicer(self._backend), self._server)
         pb_grpc.add_SessionServiceServicer_to_server(_SessionServicer(self._backend), self._server)
         pb_grpc.add_SimulationServiceServicer_to_server(_SimulationServicer(self._backend), self._server)
+        pb_grpc.add_BuildServiceServicer_to_server(_BuildServicer(self._backend), self._server)
         self.address = ""
 
     def start(self, listen: str = "127.0.0.1:0") -> str:

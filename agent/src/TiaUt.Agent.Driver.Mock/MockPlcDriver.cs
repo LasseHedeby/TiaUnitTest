@@ -24,6 +24,21 @@ public sealed class MockPlcDriver : IPlcDriver
         var handle = new MockPlcInstanceHandle(options);
         return Task.FromResult<IPlcInstanceHandle>(handle);
     }
+
+    public Task<IAsyncDisposable> AcquireDownloadTargetAsync(
+        PlcCpuFamily cpuFamily,
+        string instanceName,
+        string vsmcOutputDir,
+        CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(Path.Combine(vsmcOutputDir, "SIMATIC.S7S"));
+        return Task.FromResult<IAsyncDisposable>(new NoOpDisposable());
+    }
+
+    private sealed class NoOpDisposable : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
 }
 
 internal sealed class MockPlcInstanceHandle : IPlcInstanceHandle

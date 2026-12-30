@@ -120,4 +120,14 @@ public interface IPlcDriver
     Task<IPlcInstanceHandle> AcquireInstanceAsync(
         PlcInstanceOptions options,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Boots a fresh virtual PLC instance in Default mode (powered on, ready for TIA Openness download)
+    /// backed by <paramref name="vsmcOutputDir"/>. Disposing the returned handle powers off and flushes the VSMC.
+    /// </summary>
+    Task<IAsyncDisposable> AcquireDownloadTargetAsync(
+        PlcCpuFamily cpuFamily,
+        string instanceName,
+        string vsmcOutputDir,
+        CancellationToken ct = default);
 }

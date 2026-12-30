@@ -12,6 +12,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TiaUt.Agent.Host", "src\Tia
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TiaUt.Agent.Tests", "tests\TiaUt.Agent.Tests\TiaUt.Agent.Tests.csproj", "{A1000005-1111-4111-8111-000000000005}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TiaUt.Builder.Openness", "src\TiaUt.Builder.Openness\TiaUt.Builder.Openness.csproj", "{A1000006-1111-4111-8111-000000000006}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -60,5 +62,13 @@ Global
 		{A1000005-1111-4111-8111-000000000005}.Release|x64.Build.0 = Release|Any CPU
 		{A1000005-1111-4111-8111-000000000005}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{A1000005-1111-4111-8111-000000000005}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A1000006-1111-4111-8111-000000000006}.Debug|x64.ActiveCfg = Debug|x64
+		{A1000006-1111-4111-8111-000000000006}.Debug|x64.Build.0 = Debug|x64
+		{A1000006-1111-4111-8111-000000000006}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A1000006-1111-4111-8111-000000000006}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A1000006-1111-4111-8111-000000000006}.Release|x64.ActiveCfg = Release|x64
+		{A1000006-1111-4111-8111-000000000006}.Release|x64.Build.0 = Release|x64
+		{A1000006-1111-4111-8111-000000000006}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A1000006-1111-4111-8111-000000000006}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

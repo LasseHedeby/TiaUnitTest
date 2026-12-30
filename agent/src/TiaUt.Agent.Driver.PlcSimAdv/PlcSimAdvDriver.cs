@@ -87,6 +87,51 @@ public sealed class PlcSimAdvDriver : IPlcDriver
         }, ct);
     }
 
+    public async Task<IAsyncDisposable> AcquireDownloadTargetAsync(
+        PlcCpuFamily cpuFamily,
+        string instanceName,
+        string vsmcOutputDir,
+        CancellationToken ct = default)
+    {
+        return await Task.Run<IAsyncDisposable>(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(vsmcOutputDir);
+            var cpuEnumValue = ResolveCpuTypeEnum(cpuFamily);
+            var instance = RegisterNewInstance(cpuEnumValue, instanceName);
+            SetStoragePath(instance, vsmcOutputDir);
+            // Power on in Default mode (not frozen) so TIA Openness DownloadProvider can discover & download HW+SW.
+            InvokeWithOptionalTimeout(instance, "PowerOn", 60_000u);
+            return new DownloadTargetHandle(instance, instanceName, _logger);
+        }, ct);
+    }
+
+    private sealed class DownloadTargetHandle : IAsyncDisposable
+    {
+        private readonly object _instance;
+        private readonly string _name;
+        private readonly ILogger _logger;
+
+        public DownloadTargetHandle(object instance, string name, ILogger logger)
+        {
+            _instance = instance;
+            _name = name;
+            _logger = logger;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Task.Run(() =>
+            {
+                try { InvokeWithOptionalTimeout(_instance, "PowerOff", 30_000u); }
+                catch (Exception ex) { _logger.LogDebug(ex, "PowerOff download target {Name}", _name); }
+
+                try { _instance.GetType().GetMethod("UnregisterInstance", Type.EmptyTypes)?.Invoke(_instance, null); }
+                catch (Exception ex) { _logger.LogDebug(ex, "Unregister download target {Name}", _name); }
+            });
+        }
+    }
+
     private object ResolveCpuTypeEnum(PlcCpuFamily family)
     {
         var candidates = family switch

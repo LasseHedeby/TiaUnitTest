@@ -42,6 +42,78 @@ public sealed class VsmcArtifactStore
         return Path.Combine(_cacheDir, $"{normalized}.vsmc.zip");
     }
 
+    public FileStream OpenArtifactReadStream(string sha256)
+    {
+        var path = GetArtifactPath(sha256);
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException($"VSMC artifact '{sha256}' not found in cache.");
+        }
+        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+    }
+
+    /// <summary>
+    /// Packs a flushed PLCSIM Advanced VSMC directory into a deterministic .vsmc.zip inside the cache.
+    /// </summary>
+    public async Task<(string Sha256, long SizeBytes)> PackDirectoryToArtifactAsync(
+        string sourceDirectory,
+        CancellationToken ct = default)
+    {
+        var src = Path.GetFullPath(sourceDirectory);
+        if (!Directory.Exists(src))
+        {
+            throw new DirectoryNotFoundException($"VSMC directory not found: '{src}'.");
+        }
+
+        var files = Directory.GetFiles(src, "*", SearchOption.AllDirectories)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (files.Count == 0)
+        {
+            throw new InvalidOperationException($"Flushed VSMC directory '{src}' contains no files.");
+        }
+
+        var tempZip = Path.Combine(_cacheDir, $"pack-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var zip = ZipFile.Open(tempZip, ZipArchiveMode.Create))
+            {
+                foreach (var file in files)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var rel = Path.GetRelativePath(src, file).Replace('\\', '/');
+                    var entry = zip.CreateEntry(rel, CompressionLevel.Optimal);
+                    entry.LastWriteTime = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                    await using var es = entry.Open();
+                    await using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+                    await fs.CopyToAsync(es, ct);
+                }
+            }
+
+            string sha256;
+            long sizeBytes;
+            await using (var fs = new FileStream(tempZip, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true))
+            {
+                sizeBytes = fs.Length;
+                var hashBytes = await SHA256.HashDataAsync(fs, ct);
+                sha256 = Convert.ToHexString(hashBytes).ToLowerInvariant();
+            }
+
+            var finalPath = GetArtifactPath(sha256);
+            File.Move(tempZip, finalPath, overwrite: true);
+            _logger.LogInformation("Packed VSMC directory into artifact {Sha256} ({Bytes} bytes, {Files} files)", sha256, sizeBytes, files.Count);
+            return (sha256, sizeBytes);
+        }
+        catch
+        {
+            if (File.Exists(tempZip))
+            {
+                try { File.Delete(tempZip); } catch { /* ignore */ }
+            }
+            throw;
+        }
+    }
+
     public async Task<(string Sha256, long SizeBytes)> SaveArtifactStreamAsync(
         string expectedSha256,
         IAsyncEnumerable<ReadOnlyMemory<byte>> chunks,

@@ -42,6 +42,12 @@ builder.Services.AddSingleton(sp => new VsmcArtifactStore(
     Path.Combine(options.DataDir, "artifacts"),
     sp.GetRequiredService<ILogger<VsmcArtifactStore>>()));
 
+builder.Services.AddSingleton(sp => new BuildCacheStore(
+    options.DataDir,
+    sp.GetRequiredService<VsmcArtifactStore>()));
+
+builder.Services.AddSingleton(new TemplateRegistry(options.TemplateDir));
+
 builder.Services.AddSingleton<IPlcDriver>(sp =>
 {
     if (string.Equals(options.Driver, "mock", StringComparison.OrdinalIgnoreCase))
@@ -67,16 +73,44 @@ builder.Services.AddSingleton(sp => new SessionManager(
     options.MaxInstances,
     sp.GetRequiredService<ILogger<SessionManager>>()));
 
+builder.Services.AddSingleton<IPlcBuilder>(sp =>
+{
+    if (!options.EnableOpenness)
+    {
+        return new DisabledPlcBuilder();
+    }
+
+    if (string.Equals(options.Driver, "mock", StringComparison.OrdinalIgnoreCase))
+    {
+        return new MockPlcBuilder(
+            sp.GetRequiredService<VsmcArtifactStore>(),
+            sp.GetRequiredService<BuildCacheStore>());
+    }
+
+    var workerPath = options.OpennessWorkerPath
+        ?? Path.Combine(AppContext.BaseDirectory, "TiaUt.Builder.Openness.exe");
+
+    return new OpennessProcessBuilder(
+        sp.GetRequiredService<IPlcDriver>(),
+        sp.GetRequiredService<VsmcArtifactStore>(),
+        sp.GetRequiredService<BuildCacheStore>(),
+        sp.GetRequiredService<TemplateRegistry>(),
+        workerPath,
+        Path.Combine(options.DataDir, "builds"),
+        sp.GetRequiredService<ILogger<OpennessProcessBuilder>>());
+});
+
 var app = builder.Build();
 // Eagerly initialize the configured driver so PLCSIM Advanced API loading is verified at startup.
 _ = app.Services.GetRequiredService<IPlcDriver>();
 app.MapGrpcService<ArtifactGrpcService>();
 app.MapGrpcService<SessionGrpcService>();
 app.MapGrpcService<SimulationGrpcService>();
+app.MapGrpcService<BuildGrpcService>();
 
 Console.WriteLine(
     $"TiaUnitTest Agent listening on {options.ListenAddress}:{options.ListenPort} " +
-    $"(driver={options.Driver}, maxInstances={options.MaxInstances}, dataDir={options.DataDir})");
+    $"(driver={options.Driver}, maxInstances={options.MaxInstances}, openness={options.EnableOpenness}, dataDir={options.DataDir})");
 
 await app.RunAsync();
 return 0;
@@ -90,7 +124,10 @@ internal sealed record AgentHostOptions(
     string? AuthToken,
     string? PlcsimApiPath,
     string? TlsPfxPath,
-    string? TlsPfxPassword)
+    string? TlsPfxPassword,
+    bool EnableOpenness,
+    string? TemplateDir,
+    string? OpennessWorkerPath)
 {
     public static AgentHostOptions Parse(string[] args)
     {
@@ -104,6 +141,9 @@ internal sealed record AgentHostOptions(
         var plcsimApiPath = Environment.GetEnvironmentVariable("TIAUT_PLCSIM_API_PATH");
         string? tlsPfx = null;
         string? tlsPass = null;
+        var enableOpenness = false;
+        var templateDir = Environment.GetEnvironmentVariable("TIAUT_TEMPLATE_DIR");
+        var opennessWorker = Environment.GetEnvironmentVariable("TIAUT_OPENNESS_WORKER");
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -118,6 +158,9 @@ internal sealed record AgentHostOptions(
                 case "--plcsim-api-path": plcsimApiPath = Next(); break;
                 case "--tls-pfx": tlsPfx = Next(); break;
                 case "--tls-pfx-password": tlsPass = Next(); break;
+                case "--enable-openness": enableOpenness = true; break;
+                case "--template-dir": templateDir = Next(); break;
+                case "--openness-worker": opennessWorker = Next(); break;
             }
         }
 
@@ -125,6 +168,8 @@ internal sealed record AgentHostOptions(
         var ip = IPAddress.Parse(parts[0]);
         var port = parts.Length > 1 ? int.Parse(parts[1]) : 50051;
 
-        return new AgentHostOptions(ip, port, driver, maxInstances, dataDir, authToken, plcsimApiPath, tlsPfx, tlsPass);
+        return new AgentHostOptions(
+            ip, port, driver, maxInstances, dataDir, authToken, plcsimApiPath,
+            tlsPfx, tlsPass, enableOpenness, templateDir, opennessWorker);
     }
 }

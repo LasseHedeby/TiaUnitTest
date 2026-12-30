@@ -19,6 +19,7 @@ from tiaut.client.types import CpuType
 from tiaut.dsl.runner import CaseResult, SuiteResult, run_yaml_suite
 from tiaut.harness import HarnessOptions, generate_harness, parse_scl_file
 from tiaut.mock_agent.server import InProcessMockAgent
+from tiaut.proto.tiaut.v1 import sim_agent_pb2 as pb
 from tiaut.reporting.reporters import render_console_report, write_json_report, write_junit_xml
 from tiaut.vsmc.packer import pack_vsmc_directory
 
@@ -191,6 +192,10 @@ def doctor(
         t0 = time.perf_counter()
         with AgentClient(address, auth_token=token, tls_ca_cert=None if mock else tls_ca) as client:
             info = client.get_info()
+            try:
+                tpl_info = client.list_templates()
+            except Exception:
+                tpl_info = None
         rtt_ms = (time.perf_counter() - t0) * 1000.0
 
         table = Table(title=f"TiaUnitTest Agent Diagnostics ({address})")
@@ -204,6 +209,13 @@ def doctor(
         table.add_row("Host OS", info.os_description)
         table.add_row("Sessions (Active / Max)", f"{info.active_sessions} / {info.max_instances}")
         table.add_row("Elevated (Admin)", str(info.is_elevated))
+        if tpl_info is not None:
+            openness_val = (
+                f"[green]ENABLED[/green] ({len(tpl_info.templates)} template(s))"
+                if tpl_info.openness_enabled
+                else "[dim]disabled[/dim]"
+            )
+            table.add_row("TIA Openness Build", openness_val)
         console.print(table)
 
         for warn in info.warnings:
@@ -273,6 +285,123 @@ def gen_harness(
         console.print(f"  [bold]•[/bold] {path}")
     for warn in generated.warnings:
         console.print(f"[yellow]Warning:[/yellow] {warn}")
+
+
+@app.command("build")
+def build_vsmc_cmd(
+    sources: Annotated[list[Path] | None, typer.Argument(help="Optional .udt/.db/.scl files or folders to import.")] = None,
+    template: Annotated[str | None, typer.Option("--template", "-t", help="Whitelisted TIA template ID on the Windows Agent.")] = None,
+    list_templates: Annotated[bool, typer.Option("--list-templates", help="List available TIA templates on the Agent and exit.")] = False,
+    auto_harness: Annotated[bool, typer.Option("--auto-harness", help="Auto-generate TestControl/TestHarness/InstHarness/Main OB1 for provided .scl blocks.")] = False,
+    prefix: Annotated[str, typer.Option("--prefix", help="Harness UpperCamelCase prefix when --auto-harness is set.")] = "Test",
+    cpu: Annotated[CpuType, typer.Option("--cpu", help="Target CPU family (S7_1500 or S7_1200_G2).")] = CpuType.S7_1500,
+    plc_name: Annotated[str, typer.Option("--plc-name", help="Optional PLC name inside the template project.")] = "",
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="Optional local path to save the built .vsmc.zip.")] = None,
+    force: Annotated[bool, typer.Option("--force", help="Ignore build cache and force a fresh TIA Portal build.")] = False,
+    agent: Annotated[str | None, typer.Option("--agent", "-a", help="Agent gRPC address (host:port).")] = None,
+    token: Annotated[str | None, typer.Option("--token", envvar="TIAUT_AUTH_TOKEN", help="Bearer token.")] = None,
+    tls_ca: Annotated[Path | None, typer.Option("--tls-ca", envvar="TIAUT_TLS_CA", help="PEM CA/server cert for TLS.")] = None,
+    mock: Annotated[bool, typer.Option("--mock", help="Run against an in-process mock gRPC Agent.")] = False,
+) -> None:
+    """Compile SCL/DB/UDT sources via TIA Portal Openness on the Windows Agent and snapshot a .vsmc.zip."""
+    address, managed = _resolve_agent(agent, use_mock=mock, token=token)
+    try:
+        with AgentClient(address, auth_token=token, tls_ca_cert=None if mock else tls_ca) as client:
+            if list_templates:
+                resp = client.list_templates()
+                if not resp.openness_enabled:
+                    console.print("[yellow]TIA Portal Openness build service is disabled on this agent.[/yellow]")
+                    raise typer.Exit(code=1)
+                table = Table(title=f"Registered TIA Portal Templates ({address})")
+                table.add_column("Template ID", style="bold")
+                table.add_column("Project File")
+                table.add_column("TIA Version")
+                for t in resp.templates:
+                    table.add_row(t.template_id, t.filename, t.tia_version)
+                console.print(table)
+                return
+
+            if not template:
+                console.print("[red]Missing --template <id>.[/red] Run [bold]tiaut build --list-templates[/bold] to see available templates.")
+                raise typer.Exit(code=2)
+
+            bundled_sources: list[tuple[str, bytes, int]] = []
+            scl_blocks = []
+            for p in sources or []:
+                files = [p] if p.is_file() else (sorted(p.rglob("*")) if p.is_dir() else [])
+                if not files:
+                    console.print(f"[red]Source path not found:[/red] {p}")
+                    raise typer.Exit(code=2)
+                for f in files:
+                    if not f.is_file():
+                        continue
+                    ext = f.suffix.lower()
+                    if ext not in {".udt", ".db", ".scl"}:
+                        continue
+                    order = 0 if ext == ".udt" else (5 if ext == ".db" else 10)
+                    bundled_sources.append((f.name, f.read_bytes(), order))
+                    if auto_harness and ext == ".scl":
+                        scl_blocks.extend(parse_scl_file(f))
+
+            if auto_harness:
+                if not scl_blocks:
+                    console.print("[red]--auto-harness requested, but no FUNCTION_BLOCK / FUNCTION found in provided .scl files.[/red]")
+                    raise typer.Exit(code=2)
+                harness = generate_harness(
+                    scl_blocks,
+                    HarnessOptions(prefix=prefix, with_ob1=True, with_yaml=False, cpu_type=cpu.value),
+                )
+                harness_order = {
+                    f"{prefix}Control.db": 20,
+                    f"{prefix}Harness.scl": 30,
+                    f"Inst{prefix}Harness.db": 40,
+                    f"{prefix}Main.scl": 50,
+                }
+                for fname, content in harness.files.items():
+                    bundled_sources.append((fname, content.encode("ascii"), harness_order.get(fname, 60)))
+                console.print(
+                    f"[dim]Auto-generated harness ({prefix}Control/{prefix}Harness/OB1) for "
+                    f"{', '.join(b.name for b in scl_blocks)}[/dim]"
+                )
+
+            console.print(f"[bold cyan]Building VSMC on {address}[/bold cyan] (template={template}, cpu={cpu.value}, files={len(bundled_sources)})")
+            with console.status("[cyan]Starting remote TIA Openness build...[/cyan]", spinner="dots") as spinner:
+                def _on_event(ev: pb.BuildEvent) -> None:
+                    phase_name = pb.BuildPhase.Name(ev.phase).replace("BUILD_PHASE_", "")
+                    spinner.update(f"[cyan][{phase_name}] {ev.message}[/cyan]")
+                    if ev.message:
+                        console.print(f"  [dim][{phase_name}][/dim] {ev.message}")
+                    for d in ev.diagnostics:
+                        sev = pb.DiagnosticSeverity.Name(d.severity).replace("DIAGNOSTIC_SEVERITY_", "")
+                        color = {"ERROR": "red", "WARNING": "yellow", "INFO": "dim"}.get(sev, "white")
+                        blk = f"{d.block_name}: " if d.block_name else ""
+                        console.print(f"    [{color}][{sev}] {blk}{d.message}[/{color}]")
+
+                final = client.build_vsmc(
+                    template_id=template,
+                    sources=bundled_sources,
+                    cpu_type=cpu,
+                    plc_name=plc_name,
+                    force_rebuild=force,
+                    on_event=_on_event,
+                )
+
+            if not final.success:
+                console.print(f"[bold red]Build failed:[/bold red] {final.message}")
+                raise typer.Exit(code=1)
+
+            cache_note = " [cyan](cache hit)[/cyan]" if final.cache_hit else ""
+            console.print(
+                f"[bold green]VSMC ready[/bold green]{cache_note}: "
+                f"SHA-256=[bold]{final.vsmc_sha256}[/bold] ({final.vsmc_size_bytes / 1024.0:.1f} KB)"
+            )
+
+            if output is not None:
+                saved = client.download_artifact(final.vsmc_sha256, output)
+                console.print(f"[green]Downloaded VSMC archive -> {saved}[/green]")
+    finally:
+        if managed is not None:
+            managed.stop()
 
 
 @sessions_app.command("list")

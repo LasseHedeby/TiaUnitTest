@@ -41,6 +41,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $ProjectPath = Join-Path $RepoRoot "agent\src\TiaUt.Agent.Host\TiaUt.Agent.Host.csproj"
+$OpennessProjectPath = Join-Path $RepoRoot "agent\src\TiaUt.Builder.Openness\TiaUt.Builder.Openness.csproj"
 $PublishPath = if ([System.IO.Path]::IsPathRooted($OutputDir)) {
     $OutputDir
 } else {
@@ -73,7 +74,15 @@ $publishArgs = @(
 
 & dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) {
-    throw "dotnet publish failed with exit code $LASTEXITCODE"
+    throw "dotnet publish (Host) failed with exit code $LASTEXITCODE"
+}
+
+if (Test-Path $OpennessProjectPath) {
+    Write-Host "Building TiaUt.Builder.Openness (net48 x64) alongside Agent..." -ForegroundColor Cyan
+    & dotnet build $OpennessProjectPath -c $Configuration -p:Platform=x64 -o $PublishPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet build (Openness worker) failed with exit code $LASTEXITCODE"
+    }
 }
 
 $ExePath = Join-Path $PublishPath "TiaUt.Agent.Host.exe"

@@ -29,6 +29,26 @@ class ResetMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     RESET_MODE_COLD_RESTART: _ClassVar[ResetMode]
     RESET_MODE_SNAPSHOT_RESTORE: _ClassVar[ResetMode]
     RESET_MODE_NONE: _ClassVar[ResetMode]
+
+class BuildPhase(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    BUILD_PHASE_UNSPECIFIED: _ClassVar[BuildPhase]
+    BUILD_PHASE_PREPARING: _ClassVar[BuildPhase]
+    BUILD_PHASE_BOOTING_PLCSIM: _ClassVar[BuildPhase]
+    BUILD_PHASE_OPENING_TIA: _ClassVar[BuildPhase]
+    BUILD_PHASE_IMPORTING_SOURCES: _ClassVar[BuildPhase]
+    BUILD_PHASE_COMPILING: _ClassVar[BuildPhase]
+    BUILD_PHASE_DOWNLOADING: _ClassVar[BuildPhase]
+    BUILD_PHASE_PACKING_VSMC: _ClassVar[BuildPhase]
+    BUILD_PHASE_DONE: _ClassVar[BuildPhase]
+    BUILD_PHASE_FAILED: _ClassVar[BuildPhase]
+
+class DiagnosticSeverity(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    DIAGNOSTIC_SEVERITY_UNSPECIFIED: _ClassVar[DiagnosticSeverity]
+    DIAGNOSTIC_SEVERITY_INFO: _ClassVar[DiagnosticSeverity]
+    DIAGNOSTIC_SEVERITY_WARNING: _ClassVar[DiagnosticSeverity]
+    DIAGNOSTIC_SEVERITY_ERROR: _ClassVar[DiagnosticSeverity]
 CPU_TYPE_UNSPECIFIED: CpuType
 CPU_TYPE_S7_1500: CpuType
 CPU_TYPE_S7_1200_G2: CpuType
@@ -43,6 +63,20 @@ RESET_MODE_UNSPECIFIED: ResetMode
 RESET_MODE_COLD_RESTART: ResetMode
 RESET_MODE_SNAPSHOT_RESTORE: ResetMode
 RESET_MODE_NONE: ResetMode
+BUILD_PHASE_UNSPECIFIED: BuildPhase
+BUILD_PHASE_PREPARING: BuildPhase
+BUILD_PHASE_BOOTING_PLCSIM: BuildPhase
+BUILD_PHASE_OPENING_TIA: BuildPhase
+BUILD_PHASE_IMPORTING_SOURCES: BuildPhase
+BUILD_PHASE_COMPILING: BuildPhase
+BUILD_PHASE_DOWNLOADING: BuildPhase
+BUILD_PHASE_PACKING_VSMC: BuildPhase
+BUILD_PHASE_DONE: BuildPhase
+BUILD_PHASE_FAILED: BuildPhase
+DIAGNOSTIC_SEVERITY_UNSPECIFIED: DiagnosticSeverity
+DIAGNOSTIC_SEVERITY_INFO: DiagnosticSeverity
+DIAGNOSTIC_SEVERITY_WARNING: DiagnosticSeverity
+DIAGNOSTIC_SEVERITY_ERROR: DiagnosticSeverity
 
 class PlcValue(_message.Message):
     __slots__ = ("bool_val", "int_val", "uint_val", "float_val", "duration_ns", "string_val", "raw_bytes", "iec_type_hint")
@@ -123,6 +157,18 @@ class UploadArtifactResponse(_message.Message):
     sha256: str
     size_bytes: int
     def __init__(self, sha256: _Optional[str] = ..., size_bytes: _Optional[int] = ...) -> None: ...
+
+class DownloadArtifactRequest(_message.Message):
+    __slots__ = ("sha256",)
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    sha256: str
+    def __init__(self, sha256: _Optional[str] = ...) -> None: ...
+
+class DownloadArtifactChunk(_message.Message):
+    __slots__ = ("data",)
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    data: bytes
+    def __init__(self, data: _Optional[bytes] = ...) -> None: ...
 
 class GetAgentInfoRequest(_message.Message):
     __slots__ = ()
@@ -351,3 +397,95 @@ class ExecuteStepResponse(_message.Message):
     cycle_count: int
     state: OperatingState
     def __init__(self, values: _Optional[_Iterable[_Union[TagRead, _Mapping]]] = ..., plc_time_ns: _Optional[int] = ..., cycle_count: _Optional[int] = ..., state: _Optional[_Union[OperatingState, str]] = ...) -> None: ...
+
+class ListTemplatesRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class TemplateInfo(_message.Message):
+    __slots__ = ("template_id", "filename", "tia_version")
+    TEMPLATE_ID_FIELD_NUMBER: _ClassVar[int]
+    FILENAME_FIELD_NUMBER: _ClassVar[int]
+    TIA_VERSION_FIELD_NUMBER: _ClassVar[int]
+    template_id: str
+    filename: str
+    tia_version: str
+    def __init__(self, template_id: _Optional[str] = ..., filename: _Optional[str] = ..., tia_version: _Optional[str] = ...) -> None: ...
+
+class ListTemplatesResponse(_message.Message):
+    __slots__ = ("openness_enabled", "templates")
+    OPENNESS_ENABLED_FIELD_NUMBER: _ClassVar[int]
+    TEMPLATES_FIELD_NUMBER: _ClassVar[int]
+    openness_enabled: bool
+    templates: _containers.RepeatedCompositeFieldContainer[TemplateInfo]
+    def __init__(self, openness_enabled: _Optional[bool] = ..., templates: _Optional[_Iterable[_Union[TemplateInfo, _Mapping]]] = ...) -> None: ...
+
+class CheckBuildCacheRequest(_message.Message):
+    __slots__ = ("build_key",)
+    BUILD_KEY_FIELD_NUMBER: _ClassVar[int]
+    build_key: str
+    def __init__(self, build_key: _Optional[str] = ...) -> None: ...
+
+class CheckBuildCacheResponse(_message.Message):
+    __slots__ = ("hit", "vsmc_sha256", "size_bytes")
+    HIT_FIELD_NUMBER: _ClassVar[int]
+    VSMC_SHA256_FIELD_NUMBER: _ClassVar[int]
+    SIZE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    hit: bool
+    vsmc_sha256: str
+    size_bytes: int
+    def __init__(self, hit: _Optional[bool] = ..., vsmc_sha256: _Optional[str] = ..., size_bytes: _Optional[int] = ...) -> None: ...
+
+class BuildSourceFile(_message.Message):
+    __slots__ = ("filename", "content", "import_order")
+    FILENAME_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    IMPORT_ORDER_FIELD_NUMBER: _ClassVar[int]
+    filename: str
+    content: bytes
+    import_order: int
+    def __init__(self, filename: _Optional[str] = ..., content: _Optional[bytes] = ..., import_order: _Optional[int] = ...) -> None: ...
+
+class BuildDiagnostic(_message.Message):
+    __slots__ = ("severity", "block_name", "message")
+    SEVERITY_FIELD_NUMBER: _ClassVar[int]
+    BLOCK_NAME_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    severity: DiagnosticSeverity
+    block_name: str
+    message: str
+    def __init__(self, severity: _Optional[_Union[DiagnosticSeverity, str]] = ..., block_name: _Optional[str] = ..., message: _Optional[str] = ...) -> None: ...
+
+class BuildVsmcRequest(_message.Message):
+    __slots__ = ("build_key", "cpu_type", "template_id", "plc_name", "sources", "force_rebuild")
+    BUILD_KEY_FIELD_NUMBER: _ClassVar[int]
+    CPU_TYPE_FIELD_NUMBER: _ClassVar[int]
+    TEMPLATE_ID_FIELD_NUMBER: _ClassVar[int]
+    PLC_NAME_FIELD_NUMBER: _ClassVar[int]
+    SOURCES_FIELD_NUMBER: _ClassVar[int]
+    FORCE_REBUILD_FIELD_NUMBER: _ClassVar[int]
+    build_key: str
+    cpu_type: CpuType
+    template_id: str
+    plc_name: str
+    sources: _containers.RepeatedCompositeFieldContainer[BuildSourceFile]
+    force_rebuild: bool
+    def __init__(self, build_key: _Optional[str] = ..., cpu_type: _Optional[_Union[CpuType, str]] = ..., template_id: _Optional[str] = ..., plc_name: _Optional[str] = ..., sources: _Optional[_Iterable[_Union[BuildSourceFile, _Mapping]]] = ..., force_rebuild: _Optional[bool] = ...) -> None: ...
+
+class BuildEvent(_message.Message):
+    __slots__ = ("phase", "message", "diagnostics", "vsmc_sha256", "vsmc_size_bytes", "cache_hit", "success")
+    PHASE_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    DIAGNOSTICS_FIELD_NUMBER: _ClassVar[int]
+    VSMC_SHA256_FIELD_NUMBER: _ClassVar[int]
+    VSMC_SIZE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    CACHE_HIT_FIELD_NUMBER: _ClassVar[int]
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    phase: BuildPhase
+    message: str
+    diagnostics: _containers.RepeatedCompositeFieldContainer[BuildDiagnostic]
+    vsmc_sha256: str
+    vsmc_size_bytes: int
+    cache_hit: bool
+    success: bool
+    def __init__(self, phase: _Optional[_Union[BuildPhase, str]] = ..., message: _Optional[str] = ..., diagnostics: _Optional[_Iterable[_Union[BuildDiagnostic, _Mapping]]] = ..., vsmc_sha256: _Optional[str] = ..., vsmc_size_bytes: _Optional[int] = ..., cache_hit: _Optional[bool] = ..., success: _Optional[bool] = ...) -> None: ...

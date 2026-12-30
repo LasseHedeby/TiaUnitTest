@@ -55,6 +55,43 @@ public sealed class SessionManagerTests : IDisposable
         Assert.Equal(0, manager.ActiveSessionCount);
     }
 
+    [Fact]
+    public async Task MockPlcBuilder_BuildsPacksAndCachesVsmcByBuildKey()
+    {
+        var store = new VsmcArtifactStore(Path.Combine(_tempRoot, "artifacts-b"), NullLogger<VsmcArtifactStore>.Instance);
+        var cache = new BuildCacheStore(Path.Combine(_tempRoot, "cache-b"), store);
+        var builder = new MockPlcBuilder(store, cache);
+
+        var req = new PlcBuildRequest(
+            BuildKey: new string('a', 64),
+            CpuFamily: PlcCpuFamily.S7_1500,
+            TemplateId: "mock_s7_1500",
+            PlcName: "PLC_1",
+            Sources: [new BuildSourceItem("ValveControl.scl", "FUNCTION_BLOCK \"ValveControl\""u8.ToArray(), 0)],
+            ForceRebuild: false);
+
+        BuildProgressEvent? firstDone = null;
+        await foreach (var ev in builder.BuildAsync(req))
+        {
+            if (ev.Phase == "DONE") firstDone = ev;
+        }
+
+        Assert.NotNull(firstDone);
+        Assert.True(firstDone!.Success);
+        Assert.False(firstDone.CacheHit);
+        Assert.Equal(64, firstDone.VsmcSha256!.Length);
+
+        BuildProgressEvent? secondDone = null;
+        await foreach (var ev in builder.BuildAsync(req))
+        {
+            if (ev.Phase == "DONE") secondDone = ev;
+        }
+
+        Assert.NotNull(secondDone);
+        Assert.True(secondDone!.CacheHit);
+        Assert.Equal(firstDone.VsmcSha256, secondDone.VsmcSha256);
+    }
+
     private static (byte[] Bytes, string Sha256) CreateDemoVsmcZip()
     {
         using var ms = new MemoryStream();

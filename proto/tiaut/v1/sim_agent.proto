@@ -70,6 +70,7 @@ message TagDescriptor {
 service ArtifactService {
   rpc HasArtifact(HasArtifactRequest) returns (HasArtifactResponse);
   rpc UploadArtifact(stream UploadArtifactChunk) returns (UploadArtifactResponse);
+  rpc DownloadArtifact(DownloadArtifactRequest) returns (stream DownloadArtifactChunk);
 }
 
 message HasArtifactRequest {
@@ -90,6 +91,14 @@ message UploadArtifactChunk {
 message UploadArtifactResponse {
   string sha256 = 1;
   int64 size_bytes = 2;
+}
+
+message DownloadArtifactRequest {
+  string sha256 = 1;
+}
+
+message DownloadArtifactChunk {
+  bytes data = 1;
 }
 
 // ============================================================================
@@ -255,4 +264,88 @@ message ExecuteStepResponse {
   int64 plc_time_ns = 2;
   int64 cycle_count = 3;
   OperatingState state = 4;
+}
+
+// ============================================================================
+// BuildService — Optional TIA Portal Openness V20/V21 build & VSMC snapshot
+// ============================================================================
+
+service BuildService {
+  rpc ListTemplates(ListTemplatesRequest) returns (ListTemplatesResponse);
+  rpc CheckBuildCache(CheckBuildCacheRequest) returns (CheckBuildCacheResponse);
+  rpc BuildVsmc(BuildVsmcRequest) returns (stream BuildEvent);
+}
+
+enum BuildPhase {
+  BUILD_PHASE_UNSPECIFIED = 0;
+  BUILD_PHASE_PREPARING = 1;
+  BUILD_PHASE_BOOTING_PLCSIM = 2;
+  BUILD_PHASE_OPENING_TIA = 3;
+  BUILD_PHASE_IMPORTING_SOURCES = 4;
+  BUILD_PHASE_COMPILING = 5;
+  BUILD_PHASE_DOWNLOADING = 6;
+  BUILD_PHASE_PACKING_VSMC = 7;
+  BUILD_PHASE_DONE = 8;
+  BUILD_PHASE_FAILED = 9;
+}
+
+enum DiagnosticSeverity {
+  DIAGNOSTIC_SEVERITY_UNSPECIFIED = 0;
+  DIAGNOSTIC_SEVERITY_INFO = 1;
+  DIAGNOSTIC_SEVERITY_WARNING = 2;
+  DIAGNOSTIC_SEVERITY_ERROR = 3;
+}
+
+message ListTemplatesRequest {}
+
+message TemplateInfo {
+  string template_id = 1;
+  string filename = 2;
+  string tia_version = 3;
+}
+
+message ListTemplatesResponse {
+  bool openness_enabled = 1;
+  repeated TemplateInfo templates = 2;
+}
+
+message CheckBuildCacheRequest {
+  string build_key = 1;
+}
+
+message CheckBuildCacheResponse {
+  bool hit = 1;
+  string vsmc_sha256 = 2;
+  int64 size_bytes = 3;
+}
+
+message BuildSourceFile {
+  string filename = 1;
+  bytes content = 2;
+  int32 import_order = 3;
+}
+
+message BuildDiagnostic {
+  DiagnosticSeverity severity = 1;
+  string block_name = 2;
+  string message = 3;
+}
+
+message BuildVsmcRequest {
+  string build_key = 1;
+  CpuType cpu_type = 2;
+  string template_id = 3;
+  string plc_name = 4;
+  repeated BuildSourceFile sources = 5;
+  bool force_rebuild = 6;
+}
+
+message BuildEvent {
+  BuildPhase phase = 1;
+  string message = 2;
+  repeated BuildDiagnostic diagnostics = 3;
+  string vsmc_sha256 = 4;
+  int64 vsmc_size_bytes = 5;
+  bool cache_hit = 6;
+  bool success = 7;
 }

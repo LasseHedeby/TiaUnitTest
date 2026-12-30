@@ -1,0 +1,70 @@
+# Automated TIA Portal Openness Build & VSMC Pipeline (Phase 3)
+
+Phase 3 lets you compile standalone `.scl` / `.db` / `.udt` files (or an existing TIA Portal project) headlessly via **TIA Portal V20/V21 Openness**, download to a temporary **S7-PLCSIM Advanced V8.0** instance, and snapshot a cached **`.vsmc.zip`**—all triggered from **Ubuntu Linux or CI** with `tiaut build`.
+
+---
+
+## 1. One-Time Windows Host Prerequisites
+
+1. **Add your Windows user to the `Siemens TIA Openness` local group** (Administrator PowerShell, then sign out and back in once):
+   ```powershell
+   Add-LocalGroupMember -Group "Siemens TIA Openness" -Member $env:USERNAME
+   ```
+2. **Build the Agent + Openness Worker:**
+   ```powershell
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+   .\scripts\publish_agent_win.ps1
+   ```
+   This builds both `dist\win-x64\TiaUt.Agent.Host.exe` (`.NET 11`) and `dist\win-x64\TiaUt.Builder.Openness.exe` (`.NET Framework 4.8` x64, compatible with TIA V21 modular `PublicAPI\V21\net48\` and TIA V17–V20 monolithic `Siemens.Engineering.dll`).
+3. **Whitelist `TiaUt.Builder.Openness.exe` in the TIA Openness Firewall** (Administrator PowerShell—re-run whenever you rebuild `TiaUt.Builder.Openness.exe`):
+   ```powershell
+   .\scripts\register_openness_whitelist.ps1 -TiaVersion "21.0"
+   ```
+4. **Create a Read-Only Template TIA Project (60 seconds, one time):**
+   * Create a folder, e.g. `C:\TiaUnitTest\templates\`.
+   * In TIA Portal V21, create a clean project `C:\TiaUnitTest\templates\Empty_S7_1500\Empty_S7_1500.ap21` containing one S7-1500 CPU (and optionally `Empty_S7_1200_G2` for S7-1200 G2).
+   * Enable **Project Properties -> Protection -> Support simulation during block compilation**.
+   * Save and close TIA Portal. TiaUnitTest **never modifies** your template project—every build copies it into a disposable temp workspace and deletes the copy afterward.
+
+---
+
+## 2. Start the Windows Agent with Openness Enabled
+
+`BuildService` is **disabled by default** and requires `--enable-openness` and `--template-dir`:
+
+```powershell
+.\dist\win-x64\TiaUt.Agent.Host.exe `
+  --listen 0.0.0.0:50051 `
+  --driver plcsim `
+  --auth-token "dev-secret" `
+  --tls-pfx ".\certs\agent.pfx" `
+  --tls-pfx-password "change-me" `
+  --enable-openness `
+  --template-dir "C:\TiaUnitTest\templates"
+```
+
+---
+
+## 3. Build & Test Remotely from Ubuntu Linux
+
+```bash
+export TIAUT_AGENT="win11-tia21.home:50051"
+export TIAUT_AUTH_TOKEN="dev-secret"
+export TIAUT_TLS_CA="./certs/agent-ca.pem"
+
+# 1. Verify Openness is enabled and inspect whitelisted templates
+tiaut doctor
+tiaut build --list-templates
+
+# 2. Build a VSMC snapshot directly from standalone .scl files + auto-generated harness
+tiaut build examples/valve_control/ValveControl.scl examples/valve_control/ScaleLinear.scl \
+  --auto-harness --prefix DemoTest \
+  --template Empty_S7_1500 \
+  --cpu S7_1500 \
+  -o ./artifacts/demo_built.vsmc.zip
+```
+
+### Build Caching
+* Every build computes a deterministic **Build-Input SHA-256** across all source files, CPU family, template ID, and PLC name.
+* If the sources have not changed, `tiaut build` hits the Windows Agent's `build-cache.json` and returns the cached `vsmc_sha256` in milliseconds without launching TIA Portal.
+* Pass `--force` to bypass the cache and force a fresh TIA Portal compile & download.

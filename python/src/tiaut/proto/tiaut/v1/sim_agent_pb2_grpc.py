@@ -48,6 +48,11 @@ class ArtifactServiceStub:
                 request_serializer=tiaut_dot_v1_dot_sim__agent__pb2.UploadArtifactChunk.SerializeToString,
                 response_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.UploadArtifactResponse.FromString,
                 _registered_method=True)
+        self.DownloadArtifact = channel.unary_stream(
+                '/tiaut.v1.ArtifactService/DownloadArtifact',
+                request_serializer=tiaut_dot_v1_dot_sim__agent__pb2.DownloadArtifactRequest.SerializeToString,
+                response_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.DownloadArtifactChunk.FromString,
+                _registered_method=True)
 
 
 class ArtifactServiceServicer:
@@ -69,6 +74,12 @@ class ArtifactServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def DownloadArtifact(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ArtifactServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -81,6 +92,11 @@ def add_ArtifactServiceServicer_to_server(servicer, server):
                     servicer.UploadArtifact,
                     request_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.UploadArtifactChunk.FromString,
                     response_serializer=tiaut_dot_v1_dot_sim__agent__pb2.UploadArtifactResponse.SerializeToString,
+            ),
+            'DownloadArtifact': grpc.unary_stream_rpc_method_handler(
+                    servicer.DownloadArtifact,
+                    request_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.DownloadArtifactRequest.FromString,
+                    response_serializer=tiaut_dot_v1_dot_sim__agent__pb2.DownloadArtifactChunk.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -141,6 +157,33 @@ class ArtifactService:
             '/tiaut.v1.ArtifactService/UploadArtifact',
             tiaut_dot_v1_dot_sim__agent__pb2.UploadArtifactChunk.SerializeToString,
             tiaut_dot_v1_dot_sim__agent__pb2.UploadArtifactResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DownloadArtifact(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/tiaut.v1.ArtifactService/DownloadArtifact',
+            tiaut_dot_v1_dot_sim__agent__pb2.DownloadArtifactRequest.SerializeToString,
+            tiaut_dot_v1_dot_sim__agent__pb2.DownloadArtifactChunk.FromString,
             options,
             channel_credentials,
             insecure,
@@ -740,6 +783,176 @@ class SimulationService:
             '/tiaut.v1.SimulationService/ExecuteStep',
             tiaut_dot_v1_dot_sim__agent__pb2.ExecuteStepRequest.SerializeToString,
             tiaut_dot_v1_dot_sim__agent__pb2.ExecuteStepResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+
+class BuildServiceStub:
+    """============================================================================
+    BuildService — Optional TIA Portal Openness V20/V21 build & VSMC snapshot
+    ============================================================================
+
+    """
+
+    def __init__(self, channel):
+        """Constructor.
+
+        Args:
+            channel: A grpc.Channel.
+        """
+        self.ListTemplates = channel.unary_unary(
+                '/tiaut.v1.BuildService/ListTemplates',
+                request_serializer=tiaut_dot_v1_dot_sim__agent__pb2.ListTemplatesRequest.SerializeToString,
+                response_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.ListTemplatesResponse.FromString,
+                _registered_method=True)
+        self.CheckBuildCache = channel.unary_unary(
+                '/tiaut.v1.BuildService/CheckBuildCache',
+                request_serializer=tiaut_dot_v1_dot_sim__agent__pb2.CheckBuildCacheRequest.SerializeToString,
+                response_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.CheckBuildCacheResponse.FromString,
+                _registered_method=True)
+        self.BuildVsmc = channel.unary_stream(
+                '/tiaut.v1.BuildService/BuildVsmc',
+                request_serializer=tiaut_dot_v1_dot_sim__agent__pb2.BuildVsmcRequest.SerializeToString,
+                response_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.BuildEvent.FromString,
+                _registered_method=True)
+
+
+class BuildServiceServicer:
+    """============================================================================
+    BuildService — Optional TIA Portal Openness V20/V21 build & VSMC snapshot
+    ============================================================================
+
+    """
+
+    def ListTemplates(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CheckBuildCache(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def BuildVsmc(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+
+def add_BuildServiceServicer_to_server(servicer, server):
+    rpc_method_handlers = {
+            'ListTemplates': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTemplates,
+                    request_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.ListTemplatesRequest.FromString,
+                    response_serializer=tiaut_dot_v1_dot_sim__agent__pb2.ListTemplatesResponse.SerializeToString,
+            ),
+            'CheckBuildCache': grpc.unary_unary_rpc_method_handler(
+                    servicer.CheckBuildCache,
+                    request_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.CheckBuildCacheRequest.FromString,
+                    response_serializer=tiaut_dot_v1_dot_sim__agent__pb2.CheckBuildCacheResponse.SerializeToString,
+            ),
+            'BuildVsmc': grpc.unary_stream_rpc_method_handler(
+                    servicer.BuildVsmc,
+                    request_deserializer=tiaut_dot_v1_dot_sim__agent__pb2.BuildVsmcRequest.FromString,
+                    response_serializer=tiaut_dot_v1_dot_sim__agent__pb2.BuildEvent.SerializeToString,
+            ),
+    }
+    generic_handler = grpc.method_handlers_generic_handler(
+            'tiaut.v1.BuildService', rpc_method_handlers)
+    server.add_generic_rpc_handlers((generic_handler,))
+    server.add_registered_method_handlers('tiaut.v1.BuildService', rpc_method_handlers)
+
+
+ # This class is part of an EXPERIMENTAL API.
+class BuildService:
+    """============================================================================
+    BuildService — Optional TIA Portal Openness V20/V21 build & VSMC snapshot
+    ============================================================================
+
+    """
+
+    @staticmethod
+    def ListTemplates(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/tiaut.v1.BuildService/ListTemplates',
+            tiaut_dot_v1_dot_sim__agent__pb2.ListTemplatesRequest.SerializeToString,
+            tiaut_dot_v1_dot_sim__agent__pb2.ListTemplatesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CheckBuildCache(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/tiaut.v1.BuildService/CheckBuildCache',
+            tiaut_dot_v1_dot_sim__agent__pb2.CheckBuildCacheRequest.SerializeToString,
+            tiaut_dot_v1_dot_sim__agent__pb2.CheckBuildCacheResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def BuildVsmc(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/tiaut.v1.BuildService/BuildVsmc',
+            tiaut_dot_v1_dot_sim__agent__pb2.BuildVsmcRequest.SerializeToString,
+            tiaut_dot_v1_dot_sim__agent__pb2.BuildEvent.FromString,
             options,
             channel_credentials,
             insecure,
