@@ -69,14 +69,20 @@ jobs:
           An open-source alternative to **TIA Portal Test Suite** backed by **S7-PLCSIM Advanced V8.0+**, running seamlessly across **Linux and Windows**.
 
           ### Highlights
+          - **Phase 3 — Automated Headless TIA Portal V20/V21 Openness Build Pipeline (`tiaut build`):**
+            - Compile standalone `.scl` / `.db` / `.udt` files (with `--auto-harness`) remotely from Linux or CI via an isolated `.NET Framework 4.8` x64 worker (`TiaUt.Builder.Openness.exe`, dynamically loading V21 modular `PublicAPI\V21\net48\` or V17–V20 `Siemens.Engineering.dll`).
+            - Downloads Hardware + Software over **TCP/IP Single Adapter (`Siemens PLCSIM Virtual Ethernet Adapter`)** while keeping **Secure PG/PC & HMI communication enabled** via automatic `OnlineLegitimation` (`TlsVerificationConfigurationSelection.Trusted`) handling.
+            - Flushes and caches `.vsmc.zip` snapshots by **Build-Input SHA-256** (`build-cache.json`) for instant repeat builds, with streaming `DownloadArtifact` support.
           - **Cross-platform Python CLI (`tiaut`) & `pytest` plugin (`pytest-tiaut`)** supporting both declarative YAML suites (`*.tiaut.yaml`) and code-first `pytest` suites with pooled PLC sessions and parallel sharding (`-j`).
           - **Standalone Windows x64 Simulation Agent (`TiaUt.Agent.Host.exe`)** on `.NET 11` with dynamic PLCSIM Advanced V8.0+ API discovery (zero proprietary Siemens DLLs bundled), SHA-256 VSMC artifact caching, and up to 16 leased virtual PLC sessions.
           - **Deterministic execution** via `SingleStep_C` and `TimespanSynchronized_C` (`StartProcessing` + `OnSyncPointReached` nanosecond virtual time) and automatic native PLC tag type coercion.
           - **Cross-platform SIMATIC SCL Test Harness Generator (`tiaut gen-harness`)** emitting style-compliant `TestControl.db`, `TestHarness.scl`, `InstTestHarness.db`, optional `Main [OB1]`, and starter YAML tests.
           - **Security:** Loopback-by-default binding, mandatory Bearer token authentication for non-loopback binds, TLS support (`--tls-pfx` / `--tls-ca`), and zip-slip-protected VSMC extraction.
 
+          > **Note:** This is an early Proof of Concept (`< v1.0`) and is not production-ready. Standard (non-F) CPUs are required in Openness build templates because Siemens TIA Portal Openness prohibits downloading fail-safe F-CPU data via API.
+
           ### Release Assets
-          - `TiaUt.Agent.Host-win-x64.zip` (+ `.sha256`) — Self-contained Windows x64 single-file Simulation Agent executable.
+          - `TiaUt.Agent.Host-win-x64.zip` (+ `.sha256`) — Self-contained Windows x64 Simulation Agent (`TiaUt.Agent.Host.exe`) + TIA Portal Openness worker (`TiaUt.Builder.Openness.exe`).
           - `tiaut-*.whl` / `tiaut-*.tar.gz` (+ `tiaut-python.sha256`) — Cross-platform Python CLI & `pytest` plugin.
           EOF
 

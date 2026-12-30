@@ -21,7 +21,7 @@
 ---
 
 > [!WARNING]
-> **Proof of Concept (`< v1.0`):** TiaUnitTest is currently an early Proof of Concept (`v0.1.x`) and is **not production-ready** before the first full publish (`>= v1.0`). APIs, gRPC schemas, YAML DSL syntax, and PLCSIM Advanced driver internals may change without notice, and it has not been qualified for live industrial or safety-relevant environments.
+> **Proof of Concept (`< v1.0`):** TiaUnitTest is currently an early Proof of Concept (`v0.2.x`) and is **not production-ready** before the first full publish (`>= v1.0`). APIs, gRPC schemas, YAML DSL syntax, and PLCSIM Advanced / TIA Openness internals may change without notice, and it has not been qualified for live industrial or safety-relevant environments.
 
 ---
 
@@ -43,11 +43,14 @@ flowchart LR
 
     subgraph Win ["Windows x64 Simulation Host"]
         HOST["TiaUt.Agent.Host.exe\n(.NET 11 Single-File)"]
-        CACHE["SHA-256 VSMC Cache\n& Isolated Sessions"]
+        BUILD["TiaUt.Builder.Openness.exe\n(.NET Fx 4.8 x64, Optional)"]
+        CACHE["SHA-256 VSMC & Build Cache\n& Isolated Sessions"]
         DRV["PlcSimAdvDriver\n(Dynamic V8.0+ API Loader)"]
         PLCSIM["S7-PLCSIM Advanced\nRuntime Manager (<= 16 PLCs)"]
+        HOST --> BUILD
         HOST --> CACHE
         HOST --> DRV
+        BUILD <--> PLCSIM
         DRV <--> PLCSIM
     end
 ```
@@ -57,8 +60,11 @@ flowchart LR
 
 ---
 
-## Key Capabilities (PoC `v0.1.0`)
+## Key Capabilities (PoC `v0.2.0`)
 
+* **Automated Headless TIA Portal V20/V21 Openness Build Pipeline (`tiaut build`):**
+  * Compiles standalone `.scl` / `.db` / `.udt` files (with optional `--auto-harness` generation) from **Linux or CI** via an isolated `.NET Framework 4.8` x64 Openness worker (`TiaUt.Builder.Openness.exe`) against read-only template projects.
+  * Downloads Hardware + Software over **TCP/IP Single Adapter (`Siemens PLCSIM Virtual Ethernet Adapter`)** while keeping **Secure PG/PC & HMI communication enabled** (auto-handling `OnlineLegitimation` / `TlsVerificationConfiguration` TLS trust), flushes a clean VSMC snapshot, and caches builds by **Build-Input SHA-256** for instant repeat hits.
 * **S7-1500 & S7-1200 G2 Support:** Native support via S7-PLCSIM Advanced V8.0+ (classic S7-1200 G1 is not supported by PLCSIM Advanced).
 * **Fast VSMC Snapshot Caching:** SHA-256 content-addressed streaming upload, zip-slip-protected per-session `StoragePath` extraction, and `snapshot_restore` or `cold_restart` isolation between test cases—no TIA Portal needed at test runtime.
 * **Deterministic Cycle & Virtual-Time Stepping:**
@@ -133,7 +139,14 @@ export TIAUT_AGENT="win11-tia21.home:50051"
 export TIAUT_AUTH_TOKEN="replace-with-strong-secret"
 export TIAUT_TLS_CA="./certs/agent-ca.pem"
 
+# 1. Verify connectivity & build a VSMC headlessly from raw .scl files via TIA Portal V21 Openness
 tiaut doctor
+tiaut build examples/valve_control/ValveControl.scl examples/valve_control/ScaleLinear.scl \
+  --auto-harness --prefix DemoTest --template Empty_S7_1500 --cpu S7_1500 \
+  -o ./generated_harness/demo_built.vsmc.zip
+
+# 2. Run YAML & pytest suites remotely over TLS
+tiaut run examples/valve_control/test_demo_openness.tiaut.yaml --vsmc ./generated_harness/demo_built.vsmc.zip
 tiaut run examples/valve_control/test_valve.tiaut.yaml -j 3 --junit junit.xml
 pytest examples/valve_control/test_valve_pytest.py --tiaut-reset cold_restart -v
 ```
@@ -153,16 +166,17 @@ pytest examples/valve_control/test_valve_pytest.py --tiaut-reset cold_restart -v
 ```text
 TiaUnitTest/
 ├── proto/tiaut/v1/sim_agent.proto       # Shared gRPC / Protobuf contract
-├── agent/                               # C# .NET 11 Simulation Agent solution
-│   ├── src/TiaUt.Agent.Core/            # IPlcDriver, SessionManager (<= 16 PLCs), VsmcArtifactStore
+├── agent/                               # C# Simulation Agent (.NET 11) & Openness worker (.NET Fx 4.8)
+│   ├── src/TiaUt.Agent.Core/            # IPlcDriver, IPlcBuilder, SessionManager (<= 16 PLCs), VSMC & Build Cache
 │   ├── src/TiaUt.Agent.Driver.PlcSimAdv/# PLCSIM Advanced V8.0+ driver (dynamic x64 DLL loader)
 │   ├── src/TiaUt.Agent.Driver.Mock/     # Cross-platform mock PLC driver
 │   ├── src/TiaUt.Agent.Host/            # gRPC Kestrel server, TLS & Bearer auth
+│   ├── src/TiaUt.Builder.Openness/      # Isolated .NET Fx 4.8 x64 TIA Portal V20/V21 Openness worker
 │   └── tests/TiaUt.Agent.Tests/         # xUnit tests
 ├── python/                              # Python 3.11+ `tiaut` CLI, YAML runner, pytest plugin & SCL harness gen
 ├── examples/                            # ValveControl.scl, ScaleLinear.scl, YAML & pytest suites, VSMC guide
-├── docs/                                # Assets & TLS/packaging documentation
-├── scripts/                             # gen_proto.sh, publish_agent_win.ps1, gen_tls_cert.ps1
+├── docs/                                # Assets, Openness build guide, and TLS/packaging documentation
+├── scripts/                             # gen_proto.sh, publish_agent_win.ps1, gen_tls_cert.ps1, register_openness_whitelist.ps1
 └── .github/workflows/                   # CI (Linux & Windows) and automated Release asset builds
 ```
 
