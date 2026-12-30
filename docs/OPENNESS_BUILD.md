@@ -22,7 +22,11 @@ Phase 3 lets you compile standalone `.scl` / `.db` / `.udt` files (or an existin
    ```
 4. **Create a Read-Only Template TIA Project (60 seconds, one time):**
    * Create a folder, e.g. `C:\TiaUnitTest\templates\`.
-   * In TIA Portal V21, create a clean project `C:\TiaUnitTest\templates\Empty_S7_1500\Empty_S7_1500.ap21` containing one S7-1500 CPU (and optionally `Empty_S7_1200_G2` for S7-1200 G2).
+   * In TIA Portal V21, create a clean project `C:\TiaUnitTest\templates\Empty_S7_1500\Empty_S7_1500.ap21` containing one **standard (non-F) S7-1500 CPU** (e.g., `CPU 1515-2 PN` or `CPU 1511-1 PN`), and optionally `Empty_S7_1200_G2` for S7-1200 G2.
+     > **Important (Fail-Safe CPUs):** Siemens TIA Portal Openness strictly prohibits downloading fail-safe (`S7-1500F` / `S7-1200F`) data via API (`"Loading or overloading fail-safe data in Openness is not permitted."`). Use a standard non-F CPU in your unit-test template project (or disable F-capability under **Device Configuration -> Properties -> Fail-safe -> F-activation**).
+   * Configure `X1` IP address to `192.168.0.1` / `255.255.255.0` (matching `--plcsim-ip`).
+   * Keep **"Only allow secure PG/PC and HMI communication" ENABLED** — `TiaUt.Builder.Openness` handles the TLS certificate trust handshake automatically via `ConnectionConfiguration.OnlineLegitimation` (`TlsVerificationConfigurationSelection.Trusted`).
+   * Set Access Level to **Full access (no protection)** on the template CPU.
    * Enable **Project Properties -> Protection -> Support simulation during block compilation**.
    * Save and close TIA Portal. TiaUnitTest **never modifies** your template project—every build copies it into a disposable temp workspace and deletes the copy afterward.
 
@@ -63,7 +67,11 @@ tiaut build examples/valve_control/ValveControl.scl examples/valve_control/Scale
   --auto-harness --prefix DemoTest \
   --template Empty_S7_1500 \
   --cpu S7_1500 \
-  -o ./artifacts/demo_built.vsmc.zip
+  -o ./generated_harness/demo_built.vsmc.zip
+
+# 3. Execute the unit test suite against the Openness-built VSMC (both ScaleLinear FC & ValveControl FB)
+tiaut run examples/valve_control/test_demo_openness.tiaut.yaml \
+  --vsmc ./generated_harness/demo_built.vsmc.zip
 ```
 
 ### Build Caching

@@ -1,0 +1,110 @@
+schema_version: 1
+suite: DemoOpennessBuildTests
+
+target:
+  vsmc: ../../generated_harness/demo_built.vsmc.zip
+  cpu_type: S7_1500
+  dbs: ["DemoTestControl"]
+  include_non_hmi_tags: true
+  reset_between_tests: cold_restart
+
+vars:
+  active_id: '"DemoTestControl".activeBlockId'
+  # ValveControl (FB, block ID 1)
+  valve_open: '"DemoTestControl".valveControl.in.openCmd'
+  valve_fb: '"DemoTestControl".valveControl.in.openedFeedback'
+  valve_reset: '"DemoTestControl".valveControl.in.resetCmd'
+  valve_timeout: '"DemoTestControl".valveControl.in.timeoutMs'
+  valve_out: '"DemoTestControl".valveControl.out.valveOutput'
+  valve_fault: '"DemoTestControl".valveControl.out.faultActive'
+  valve_pos: '"DemoTestControl".valveControl.out.position'
+  valve_calls: '"DemoTestControl".valveControl.callCount'
+  # ScaleLinear (FC, block ID 2)
+  scale_raw: '"DemoTestControl".scaleLinear.in.rawValue'
+  scale_in_min: '"DemoTestControl".scaleLinear.in.inMinimum'
+  scale_in_max: '"DemoTestControl".scaleLinear.in.inMaximum'
+  scale_out_min: '"DemoTestControl".scaleLinear.in.outMinimum'
+  scale_out_max: '"DemoTestControl".scaleLinear.in.outMaximum'
+  scale_clamp: '"DemoTestControl".scaleLinear.in.clampOutput'
+  scale_err: '"DemoTestControl".scaleLinear.out.error'
+  scale_ret: '"DemoTestControl".scaleLinear.retVal'
+
+tests:
+  - name: "ScaleLinear scales midpoint 13824 to 50.0%"
+    tags: ["fc", "nominal"]
+    steps:
+      - write:
+          $active_id: 2
+          $scale_raw: 13824.0
+          $scale_in_min: 0.0
+          $scale_in_max: 27648.0
+          $scale_out_min: 0.0
+          $scale_out_max: 100.0
+          $scale_clamp: true
+        run_cycles: 1
+        assert:
+          $scale_err: false
+          $scale_ret: { approx: 50.0, abs_tol: 0.01 }
+
+  - name: "ScaleLinear clamps over-range input to outMaximum"
+    tags: ["fc", "clamping"]
+    steps:
+      - write:
+          $active_id: 2
+          $scale_raw: 32000.0
+          $scale_in_min: 0.0
+          $scale_in_max: 27648.0
+          $scale_out_min: 0.0
+          $scale_out_max: 100.0
+          $scale_clamp: true
+        run_cycles: 1
+        assert:
+          $scale_err: false
+          $scale_ret: { approx: 100.0, abs_tol: 0.01 }
+
+  - name: "ScaleLinear flags error on zero input span"
+    tags: ["fc", "fault"]
+    steps:
+      - write:
+          $active_id: 2
+          $scale_raw: 500.0
+          $scale_in_min: 100.0
+          $scale_in_max: 100.0
+          $scale_out_min: 10.0
+          $scale_out_max: 90.0
+          $scale_clamp: true
+        run_cycles: 1
+        assert:
+          $scale_err: true
+          $scale_ret: { approx: 10.0, abs_tol: 0.01 }
+
+  - name: "ValveControl faults after 5s timeout and resets cleanly"
+    tags: ["fb", "fault"]
+    steps:
+      - description: "Command valve open without feedback"
+        write:
+          $active_id: 1
+          $valve_open: true
+          $valve_fb: false
+          $valve_reset: false
+          $valve_timeout: 5000
+        run_cycles: 1
+        assert:
+          $valve_out: true
+          $valve_fault: false
+          $valve_calls: 1
+
+      - description: "Advance virtual time past 5s timeout"
+        run_time: 5s
+        assert:
+          $valve_fault: true
+          $valve_out: false
+
+      - description: "Assert resetCmd to clear latched fault"
+        write:
+          $valve_open: false
+          $valve_reset: true
+        run_cycles: 1
+        assert:
+          $valve_fault: false
+          $valve_pos: { approx: 0.0, abs_tol: 0.01 }
